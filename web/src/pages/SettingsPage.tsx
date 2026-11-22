@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { KeyRound, Trash2, Unlink, UserPlus } from 'lucide-react'
+import { KeyRound, Link2, Trash2, Unlink, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../App'
@@ -20,6 +20,7 @@ import {
   AlertDialogTitle,
 } from '../ui/components/alert-dialog'
 import { Alert } from '../ui/components/alert'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/components/dialog'
 import { Button } from '../ui/components/button'
 import { Card, CardContent } from '../ui/components/card'
 import { Field } from '../ui/components/field'
@@ -125,7 +126,7 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
 
         <LibrarySection />
 
-        {me.user.is_admin ? <UsersSection selfId={me.user.id} /> : null}
+        {me.user.is_admin ? <UsersSection selfId={me.user.id} kutup={me.kutup !== null} /> : null}
 
         <Section title={t('settings.session')}>
           <Button variant="outline" onClick={onSignOut}>
@@ -137,20 +138,24 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
   )
 }
 
-/** Linking this account to a Kutup account ("Sign in with Kutup"); the result comes back as `?kutup_link=`. */
-function KutupSection({ label, linked }: { label: string; linked: boolean }) {
+/** Linking this user to a Kutup account ("Sign in with Kutup"); the result comes back as `?kutup_link=`. */
+function KutupSection({ label, linked: linkedAtLoad }: { label: string; linked: boolean }) {
   const { t } = useTranslation()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [justLinked, setJustLinked] = useState(false)
   useEffect(() => {
     const url = new URL(window.location.href)
     const outcome = url.searchParams.get('kutup_link')
     if (!outcome) return
     url.searchParams.delete('kutup_link')
     window.history.replaceState(null, '', url.pathname + url.search)
-    if (outcome === 'linked') toast.success(t('settings.kutupLink_linked'))
-    else setError(t(`settings.kutupLink_${outcome}`, { defaultValue: t('settings.kutupLink_failed') }))
+    if (outcome === 'linked') {
+      setJustLinked(true)
+      toast.success(t('kutup.link_linked'))
+    } else setError(t(`kutup.link_${outcome}`, { defaultValue: t('kutup.link_failed') }))
   }, [t])
+  const linked = linkedAtLoad || justLinked
   const link = async () => {
     setBusy(true)
     setError(null)
@@ -158,18 +163,18 @@ function KutupSection({ label, linked }: { label: string; linked: boolean }) {
       const { url } = await api.startKutupLink()
       window.location.href = url
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('settings.kutupLink_failed'))
+      setError(err instanceof Error ? err.message : t('kutup.link_failed'))
       setBusy(false)
     }
   }
   return (
-    <Section title={t('settings.kutup', { name: label })} description={t('settings.kutupDescription', { name: label })}>
-      <p className="text-sm">{linked ? t('settings.kutupLinked', { name: label }) : t('settings.kutupNotLinked')}</p>
+    <Section title={t('kutup.title', { name: label })} description={t('kutup.description', { name: label })}>
+      <p className="text-sm">{linked ? t('kutup.linked', { name: label }) : t('kutup.notLinked')}</p>
       {error ? <Alert variant="error">{error}</Alert> : null}
       {linked ? null : (
         <Button variant="outline" onClick={link} disabled={busy}>
           <KeyRound className="h-4 w-4" aria-hidden />
-          {t('settings.kutupLink', { name: label })}
+          {t('kutup.link', { name: label })}
         </Button>
       )}
     </Section>
@@ -204,7 +209,8 @@ function LibrarySection() {
   )
 }
 
-function UsersSection({ selfId }: { selfId: number }) {
+/** `kutup`: the server has "Sign in with Kutup", so users can be linked to accounts there. */
+function UsersSection({ selfId, kutup }: { selfId: number; kutup: boolean }) {
   const { t } = useTranslation()
   const [users, setUsers] = useState<UserRow[]>([])
   const [username, setUsername] = useState('')
@@ -213,6 +219,7 @@ function UsersSection({ selfId }: { selfId: number }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<UserRow | null>(null)
+  const [linking, setLinking] = useState<UserRow | null>(null)
   const load = useCallback(() => {
     api.users().then(setUsers, () => undefined)
   }, [])
@@ -249,7 +256,7 @@ function UsersSection({ selfId }: { selfId: number }) {
   const unlink = async (u: UserRow) => {
     try {
       await api.unlinkUserKutup(u.id)
-      toast.success(t('settings.kutupUnlinked'))
+      toast.success(t('kutup.adminUnlinked', { name: u.username }))
       load()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : String(err))
@@ -265,18 +272,24 @@ function UsersSection({ selfId }: { selfId: number }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">
                   {u.username} {u.is_admin ? <Badge className="ml-1">{t('settings.admin')}</Badge> : null}
-                  {u.kutup_linked ? <Badge className="ml-1">{t('settings.kutupBadge')}</Badge> : null}
+                  {kutup && u.kutup_linked ? <Badge className="ml-1">{t('kutup.badge')}</Badge> : null}
                 </p>
                 <p className="text-xs text-muted-foreground">{fmtTime(u.last_login_at)}</p>
               </div>
               {/* fixed slots: the buttons stay in their columns whichever of them a row has */}
-              <div className="flex size-9 shrink-0 items-center justify-center">
-                {u.kutup_linked ? (
-                  <Button variant="ghost" size="icon" aria-label={t('settings.kutupUnlink', { name: u.username })} title={t('settings.kutupUnlink', { name: u.username })} onClick={() => unlink(u)}>
-                    <Unlink className="h-4 w-4" aria-hidden />
-                  </Button>
-                ) : null}
-              </div>
+              {kutup ? (
+                <div className="flex size-9 shrink-0 items-center justify-center">
+                  {u.kutup_linked ? (
+                    <Button variant="ghost" size="icon" aria-label={t('kutup.adminUnlink')} title={t('kutup.adminUnlink')} onClick={() => unlink(u)}>
+                      <Unlink className="h-4 w-4" aria-hidden />
+                    </Button>
+                  ) : (
+                    <Button variant="ghost" size="icon" aria-label={t('kutup.adminLink')} title={t('kutup.adminLink')} onClick={() => setLinking(u)}>
+                      <Link2 className="h-4 w-4" aria-hidden />
+                    </Button>
+                  )}
+                </div>
+              ) : null}
               <div className="flex size-9 shrink-0 items-center justify-center">
                 {u.id !== selfId ? (
                   <Button variant="ghost" size="icon" aria-label={t('common.delete')} onClick={() => setDeleting(u)}>
@@ -321,6 +334,63 @@ function UsersSection({ selfId }: { selfId: number }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {linking ? (
+        <LinkKutupDialog
+          user={linking}
+          onClose={() => setLinking(null)}
+          onLinked={() => {
+            setLinking(null)
+            load()
+          }}
+        />
+      ) : null}
     </Section>
+  )
+}
+
+/** Admins link a user to a Kutup account by the account's subject. */
+function LinkKutupDialog({ user, onClose, onLinked }: { user: UserRow; onClose: () => void; onLinked: () => void }) {
+  const { t } = useTranslation()
+  const [subject, setSubject] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const save = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await api.linkUserKutup(user.id, subject.trim())
+      toast.success(t('kutup.adminLinked', { name: user.username }))
+      onLinked()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <form className="space-y-4" onSubmit={save}>
+          <DialogHeader>
+            <DialogTitle>{t('kutup.adminLinkTitle', { name: user.username })}</DialogTitle>
+            <DialogDescription>{t('kutup.adminLinkDescription')}</DialogDescription>
+          </DialogHeader>
+          <Field label={t('kutup.subject')} required>
+            {(p) => (
+              <Input {...p} autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={255} value={subject} onChange={(e) => setSubject(e.target.value)} required autoFocus />
+            )}
+          </Field>
+          {error ? <Alert variant="error">{error}</Alert> : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" loading={busy} disabled={subject.trim() === ''}>
+              {t('kutup.adminLinkSave')}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }

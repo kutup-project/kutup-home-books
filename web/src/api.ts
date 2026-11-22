@@ -33,9 +33,9 @@ const SERVER_ERRORS: Record<string, string> = {
   'admins only': 'errors.adminsOnly',
   'username is taken': 'errors.usernameTaken',
   'you cannot delete yourself': 'errors.selfDelete',
-  'this user is already linked to a Kutup account': 'errors.kutupAlreadyLinked',
-  'that Kutup account is linked to another user': 'errors.kutupInUse',
-  'the Kutup sign-in service is not reachable': 'login.kutupError_unavailable',
+  'this user is already linked to a Kutup account': 'kutup.errorAlreadyLinked',
+  'that Kutup account is linked to another user': 'kutup.errorInUse',
+  'the Kutup sign-in service is not reachable': 'kutup.errorUnavailable',
 }
 
 async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
@@ -92,7 +92,8 @@ function query(p: ListParams): string {
 export const api = {
   me: () => request<Me>('GET', '/me'),
   login: (username: string, password: string) => request<void>('POST', '/login', { username, password }),
-  logout: () => request<void>('POST', '/logout'),
+  /** `redirect`: where to go to sign out at the sign-in provider too (sessions that began there) */
+  logout: () => request<{ redirect: string | null }>('POST', '/logout'),
   changePassword: (current: string, next: string) => request<void>('POST', '/me/password', { current, new: next }),
 
   books: (p: ListParams) => request<BookPage>('GET', `/books${query(p)}`),
@@ -129,6 +130,8 @@ export const api = {
   deleteUser: (id: number) => request<void>('DELETE', `/users/${id}`),
   /** starts linking the signed-in account to a Kutup account; go to the returned address */
   startKutupLink: () => request<{ url: string }>('POST', '/me/kutup-link'),
+  /** admins: link a user to the Kutup account with this subject (its stable ID at the provider) */
+  linkUserKutup: (id: number, subject: string) => request<void>('PUT', `/users/${id}/kutup-link`, { subject }),
   unlinkUserKutup: (id: number) => request<void>('DELETE', `/users/${id}/kutup-link`),
 }
 
