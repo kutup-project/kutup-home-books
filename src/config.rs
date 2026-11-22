@@ -9,7 +9,8 @@ use serde::Deserialize;
 pub struct Config {
     #[serde(default = "default_listen")]
     pub listen: SocketAddr,
-    /// Book folders (EPUB/PDF/CBZ). The app writes only to `.kutup-home-books/` inside it.
+    /// Book folders (EPUB/PDF/CBZ). The app writes `.kutup-home-books/db-backup/` inside it and
+    /// rewrites a book file when an admin edits its metadata; nothing else.
     #[serde(default = "default_library")]
     pub library_dir: PathBuf,
     /// Database and caches (covers, thumbnails). Must be a local disk, not a network share.
@@ -19,7 +20,8 @@ pub struct Config {
     pub static_dir: Option<PathBuf>,
     /// Origins allowed to make state-changing web requests, e.g. "https://books.example.com".
     pub allowed_origins: Vec<String>,
-    /// Public base URL (used in setup hints shown to the user). Defaults to the first allowed origin.
+    /// Public base URL: the OPDS/KOReader addresses shown to the user and the OIDC redirect URI.
+    /// Defaults to the first allowed origin.
     pub public_url: Option<String>,
     #[serde(default = "yes")]
     pub cookie_secure: bool,
@@ -125,6 +127,36 @@ mod tests {
         assert!(parse(r#"allowed_origins = []"#).is_err());
         assert!(parse(r#"allowed_origins = ["https://x/"]"#).is_err());
         assert!(parse("allowed_origins = [\"https://x\"]\nbogus = 1").is_err());
+    }
+
+    /// `config.example.toml` must load as shipped, and again with every commented setting
+    /// (`#key = …`, `#[table]`) switched on, where the values shown are the defaults.
+    #[test]
+    fn example_config_parses() {
+        let text = include_str!("../config.example.toml");
+        let c = parse(text).unwrap();
+        assert_eq!(c.allowed_origins, vec!["https://books.example.com".to_string()]);
+        assert!(c.oidc.is_none() && c.category_names.is_empty());
+
+        let all: String = text
+            .lines()
+            .map(|l| match l.strip_prefix('#') {
+                Some(rest) if rest.starts_with(|ch: char| ch.is_ascii_lowercase() || ch == '[' || ch == '"') => rest,
+                _ => l,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let full = parse(&all).unwrap();
+        let minimal = parse(r#"allowed_origins = ["https://books.example.com"]"#).unwrap();
+        assert_eq!(full.listen, minimal.listen);
+        assert_eq!((&full.library_dir, &full.data_dir), (&minimal.library_dir, &minimal.data_dir));
+        assert_eq!((full.cookie_secure, full.session_days, full.scan_interval_secs, full.db_backups_keep), (minimal.cookie_secure, minimal.session_days, minimal.scan_interval_secs, minimal.db_backups_keep));
+        assert_eq!(full.base_url(), minimal.base_url());
+        assert_eq!(full.category_names["en"]["Edebiyat"], "Literature");
+        let o = full.oidc.expect("[oidc] example");
+        assert_eq!((o.issuer.as_str(), o.client_id.as_str()), ("https://accounts.example.com", "books"));
+        assert!(o.password_login && o.auto_create && o.allowed_groups.is_empty());
+        assert_eq!((o.label.as_str(), o.admin_group.as_deref()), ("Kutup Home", Some("admins")));
     }
 
     #[test]

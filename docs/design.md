@@ -1,17 +1,20 @@
-# kutup-home-books — design (v1)
+# kutup-home-books: design
 
-Home edition: one Rust binary + static web UI, SQLite, plain folders. No encryption layer.
-Protocol details and citations: [protocols.md](protocols.md).
+How the software works and why, for people who run it or change it. One Rust binary (axum,
+tokio, sqlx/SQLite), a static web UI (React, TypeScript, Vite) and plain folders of books.
+Installation and configuration are in the [README](../README.md); the OPDS and KOReader
+interfaces are in [protocols.md](protocols.md).
 
 ## Deployment
 
 - One process listening on `listen` (default `:8097`), meant to sit behind a TLS reverse proxy
   such as Caddy or nginx; the public URL goes in `allowed_origins`.
 - Books: `library_dir` (default `/srv/books`) — plain folders, which may also be exported as a
-  network share so files can be dropped in from other machines. The app reads and writes it:
-  metadata edits rewrite the book files, and the dot-folder `.kutup-home-books/` holds the
-  daily database copies (and is a handy target for `apply-metadata --backup`). Back the folder
-  up like any other data.
+  network share so files can be dropped in from other machines. The scanner only reads it. The
+  app writes to it in two cases: a metadata edit by an admin rewrites that book's file, and the
+  dot-folder `.kutup-home-books/db-backup/` gets the daily database copies (the dot-folder is
+  not scanned, so it is also a handy target for `apply-metadata --backup`). Back the folder up
+  like any other data.
 - State: `data_dir` (default `/var/lib/kutup-home-books/`) — `kutup-home-books.db` (SQLite, WAL)
   and the `covers/`, `thumbs/` caches. SQLite must be on a local disk, never a network share.
 
@@ -22,11 +25,16 @@ Protocol details and citations: [protocols.md](protocols.md).
   language come from `[category_names.<lang>]` in the config, so folders can be named in one
   language and shown in another.
 - A scanner walks `library_dir` (skips dot-entries) every `scan_interval_secs` (default 60 s)
-  and on demand. Formats: **EPUB** (full metadata + cover), **PDF** (Info + XMP
-  via poppler, cover from the first page), **CBZ** (title from file name).
+  and on demand (admins: "Scan"). Symbolic links are not followed. Formats: **EPUB** (full
+  metadata + cover), **PDF** (Info + XMP via poppler, cover from the first page), **CBZ**
+  (title from the file name, first image as cover).
 - Unchanged files (same size + mtime) are skipped. New/changed files get `sha256`,
   the **KOReader partial MD5** (12 samples, lowercase), metadata from the OPF and a cover
   (cover 600 px / thumbnail 240 px JPEG).
+- Book files are untrusted input. Archive members are read with size caps (8 MiB for XML,
+  32 MiB for a cover image) whatever their headers claim, cover decoding is bounded (16384 px
+  per side, 256 MiB), XML is parsed without DTDs or external entities, and poppler runs with a
+  time limit. A file that cannot be read is skipped and listed under Settings → Library.
 - A file that reappears with the same `sha256` at another path is a **move** → same book row,
   progress kept. Files that disappear are marked `missing` (hidden, progress kept).
 - Every partial MD5 a book ever had is kept in `book_hashes` (KOReader may report old ones).
@@ -34,9 +42,8 @@ Protocol details and citations: [protocols.md](protocols.md).
 ## Metadata: the file is the source of truth
 
 Title, authors, series, language and date live **in the book files**, not only in the database, so
-KOReader, Kobo, Apple Books, Calibre and this app all show the same thing (Calibre-Web-Automated's
-"metadata enforcement" approach; Kavita/Komga keep edits in their DB with field locks instead,
-which leaves downloaded files wrong).
+KOReader, Kobo, Apple Books, Calibre and this app all show the same thing. (Keeping edits only
+in the server's database would leave every downloaded copy with the old, wrong metadata.)
 
 - `meta_write`: the edit model (full desired state of those fields) and the atomic replace (temp
   file next to the book, original mode/owner/group kept, rename).
@@ -73,9 +80,9 @@ one scroll area and the "show N books" button pinned at the bottom. Long groups 
 `/books/<slug>`: the title in lower-case ASCII (`vakif-ve-imparatorluk`), no random part. Books
 with the same title get the suffix that tells them apart from the one holding the plain title —
 format (`-pdf`), year (`robotics-2019`), author (`-nihat-ozkaya`) — and a number only when nothing
-differs. A book keeps its slug while its title stays the same; after a title edit the old slug
-redirects (`book_slugs`), and old numeric links still resolve. The numeric id stays internal
-(API sub-resources, OPDS, KOReader).
+differs. A book keeps its slug while its title stays the same; after a title edit the previous
+slug still leads to the book (`book_slugs`), and so does `/books/<numeric id>`. The numeric id
+is what API sub-resources, OPDS and KOReader use.
 
 ## Versions of a work
 
@@ -88,10 +95,10 @@ Bulk: `kutup-home-books link-versions PATH OTHER_PATH`.
 
 ## Library screen
 
-One screen like Apple Books, Kindle and Kavita: a top bar (logo, search kept in the URL, account
-menu with Devices and — for admins — Scan), continue-reading cards, the filters and the grid.
-Authors, series and reading state are filters (`?au=…&se=…&st=reading`), not separate pages; the
-old `/authors` and `/series` routes redirect to them. Cards link the author name to its filter.
+One screen: a top bar (logo, search kept in the URL, account menu with Devices and — for
+admins — Scan), continue-reading cards, the filters and the grid. Authors, series and reading
+state are filters (`?au=…&se=…&st=reading`), not separate pages; `/reading`, `/authors/<id>` and
+`/series/<name>` redirect to the matching filter. Cards link the author name to its filter.
 
 ## Reader
 
@@ -107,16 +114,28 @@ swallow mouse events, page turning is attached to every section document when it
 - arrow keys and visible ‹ › buttons in the footer.
 Wheel and edge click turn pages in paginated mode and always in fixed-layout books (PDF);
 in scrolled mode the wheel scrolls normally.
-There is no drag-to-turn (tried, felt wrong next to text selection).
+There is no drag-to-turn: dragging selects text.
 
 ## Users and credentials
 
-- Sign-in: "Sign in with Kutup" (OIDC against kutup-home-accounts) — existing users are linked by
-  username on first use; the local passphrase login stays available.
 - Users: username + passphrase (argon2id). First user via CLI:
   `kutup-home-books create-user NAME --admin` (prompts; the user types the passphrase).
-- Web: HttpOnly session cookie (SHA-256 of the token stored), Origin check on writes —
-  same model as kutup-home-ai-gateway/chat.
+  Failed sign-ins are limited per username (10 in 15 minutes).
+- Web: HttpOnly, SameSite=Strict session cookie (only the SHA-256 of the token is stored), and
+  an Origin check on every state-changing request (`allowed_origins`).
+- Optional "Sign in with Kutup" (`[oidc]`): OpenID Connect authorization code flow with PKCE
+  against kutup-home-accounts or another provider that signs ID tokens with ES256
+  (`oidc_client`). The `state` is kept on the server and in a short-lived HttpOnly,
+  SameSite=Lax cookie, and the callback needs both, so a sign-in can only be completed by the
+  browser that started it. `next` (where to land afterwards) must be a local path.
+- A provider account maps to a local user through its stable subject (`users.oidc_sub`), never
+  through its username. First sign-in of an unknown subject: if `auto_create` is on and the
+  username is free and valid, a user without a passphrase is created; if a local user already
+  has that username the sign-in is refused, because the name alone proves nothing. An existing
+  user is linked explicitly: by themselves from a signed-in session (Settings; `POST
+  /api/me/kutup-link` starts a provider round trip that ends in the link), or by an admin
+  (`PUT`/`DELETE /api/users/{id}/kutup-link`, `link-oidc`/`unlink-oidc` on the command line).
+  `admin_group` membership sets the admin flag at every sign-in.
 - **App passwords** for devices/apps (KOReader, OPDS readers): generated in the web UI, shown
   once, revocable, `last_used_at` tracked. Stored as SHA-256 (for HTTP Basic) and MD5 (KOSync
   sends md5(password)). The login passphrase is never accepted by OPDS/KOSync.
@@ -131,7 +150,8 @@ There is no drag-to-turn (tried, felt wrong next to text selection).
 - KOReader PUT → store raw row; also update `progress` (fraction = percentage, cfi cleared,
   source `kosync`).
 - KOReader GET → if the latest position came from KOReader, return **exactly** what it sent
-  with that write's timestamp (avoids the Kavita/Komga "jump to chapter start" bug). Only if
+  with that write's timestamp (a server that rebuilds the position from its own, coarser
+  locator sends KOReader back to the start of the chapter). Only if
   the web reader wrote a newer position, synthesise `percentage` from its fraction and
   `progress` = `/body/DocFragment[N].0` when the spine index is known, with our own device id.
 - Web reader resumes from `cfi` when present, otherwise from `fraction`.
@@ -140,16 +160,18 @@ There is no drag-to-turn (tried, felt wrong next to text selection).
 
 | Path | Auth | Purpose |
 |---|---|---|
-| `/api/*` | session cookie | web UI JSON API |
+| `/api/*` | session cookie (`/api/login` and `/api/auth-options`: none) | web UI JSON API |
+| `/auth/kutup/login`, `/auth/kutup/callback` | none (the OIDC flow itself) | "Sign in with Kutup"; 404 without `[oidc]` |
 | `/opds/*` | HTTP Basic (app password) | OPDS 1.2 Atom catalog + downloads |
-| `/kosync/*` | `x-auth-user`/`x-auth-key` or Basic (app password) | KOReader sync |
-| `/healthz` | none | health |
-| everything else | — | static web UI (SPA) |
+| `/kosync/*` | `x-auth-user`/`x-auth-key` or Basic (app password); `/kosync/healthcheck` and the refusing `/kosync/users/create`: none | KOReader sync |
+| `/healthz` | none | health: `200`, body `ok` |
+| everything else | none | static web UI (SPA) from `static_dir`, including `/THIRD-PARTY-LICENSES.txt` |
 
 Strict CSP (`script-src 'self'`) on every response — mandatory for foliate-js, whose book
 iframes cannot be sandboxed.
 
-## Later
+## Not implemented
 
-- Kobo sync (snapshot + diff like Komga; KEPUB via kepubify).
-- Upload from the web UI, shelves, highlights, Open Library metadata, OPDS 2, page streaming.
+Ideas that are not in the software: Kobo sync (with KEPUB conversion), uploading from the web
+UI, shelves, highlights, metadata lookup from online catalogues, OPDS 2, page streaming for
+comics.

@@ -1,6 +1,6 @@
 //! Reading metadata and the cover out of an EPUB (zip + OPF), plus the file hashes.
 //!
-//! Cover detection order (see docs/protocols.md §6): EPUB3 `properties="cover-image"`,
+//! Cover detection order (see docs/protocols.md §4): EPUB3 `properties="cover-image"`,
 //! EPUB2 `<meta name="cover">`, item id `cover-image`, guide `type=cover` (XHTML → first image),
 //! first spine item if it is an image, any image item named like "cover".
 

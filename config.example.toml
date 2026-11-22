@@ -1,21 +1,71 @@
-# kutup-home-books configuration (/etc/kutup-home-books/config.toml)
+# kutup-home-books configuration.
+#
+# Path: the first of
+#   1. the CONFIG argument on the command line,
+#   2. the environment variable KUTUP_HOME_BOOKS_CONFIG,
+#   3. /etc/kutup-home-books/config.toml
+# Unknown keys are an error. Lines starting with "#key" show a setting with its default value;
+# only allowed_origins is required.
 
-# listen = "0.0.0.0:8097"
+# Address the server listens on. Put a TLS reverse proxy in front of it.
+#listen = "0.0.0.0:8097"
 
-# Book folders (EPUB, PDF, CBZ). Scanned every scan_interval_secs; the app writes only to
-# .kutup-home-books/ inside it (daily database copies).
-# library_dir = "/srv/books"
+# The library: folders with EPUB, PDF and CBZ files, scanned every scan_interval_secs.
+# The service needs to read it and to write to it:
+#   - .kutup-home-books/db-backup/ inside it gets the daily database copies (db_backups_keep);
+#   - a book file is rewritten (a temporary file next to it, then a rename) when an admin edits
+#     its details in the web UI or with `apply-metadata`. Nothing else is written, and files
+#     are never deleted or moved.
+#library_dir = "/srv/books"
 
 # Database and cover cache. Must be a local disk, not a network share.
-# data_dir = "/var/lib/kutup-home-books"
+#data_dir = "/var/lib/kutup-home-books"
 
-# Built web UI (web/dist).
+# The built web UI (web/dist). Without it only /api, /opds and /kosync are served.
 static_dir = "/usr/local/share/kutup-home-books/web"
 
-# Origins allowed to make state-changing web requests (the public URL, no trailing slash).
+# Origins allowed to make state-changing web requests: the public URL(s) of the web UI,
+# scheme and host (and port), no trailing slash. Required.
 allowed_origins = ["https://books.example.com"]
 
-# cookie_secure = true          # false only for plain-http testing
-# session_days = 30
-# scan_interval_secs = 60
-# db_backups_keep = 7           # daily copies in <library_dir>/.kutup-home-books/db-backup (0 = off)
+# Public base URL: used for the OPDS and KOReader addresses shown under "Devices & apps" and
+# for the sign-in redirect of [oidc]. Default: the first allowed origin.
+#public_url = "https://books.example.com"
+
+# Session cookie with the Secure attribute. false only for testing over plain http.
+#cookie_secure = true
+
+# Days a web session lasts without being used.
+#session_days = 30
+
+# Seconds between library scans (5-86400). Changed files are noticed by size and modification time.
+#scan_interval_secs = 60
+
+# Daily database copies kept in <library_dir>/.kutup-home-books/db-backup (0 = no copies).
+#db_backups_keep = 7
+
+# Names of the categories (the library's top-level folders) per interface language ("en", "tr").
+# A folder without an entry is shown under its own name.
+#[category_names.en]
+#"Edebiyat" = "Literature"
+#"Bilim" = "Science"
+
+# Optional: "Sign in with Kutup" through kutup-home-accounts or another OpenID Connect provider
+# that signs ID tokens with ES256. Register the redirect URI <public_url>/auth/kutup/callback
+# there. Without this section only the username + passphrase sign-in exists.
+#[oidc]
+#issuer = "https://accounts.example.com"
+#client_id = "books"
+# File holding the client secret, readable by the service user (e.g. a systemd credential).
+#client_secret_file = "/etc/kutup-home-books/oidc-client-secret"
+# Button label on the sign-in page.
+#label = "Kutup Home"
+# Keep the username + passphrase form as well.
+#password_login = true
+# Create a local user at the first sign-in of an account that is not linked yet. false: only
+# accounts linked beforehand (Settings, or `link-oidc`) can sign in.
+#auto_create = true
+# Members of this group at the provider are admins here, updated at every sign-in.
+#admin_group = "admins"
+# Only members of at least one of these groups may sign in (empty: everyone).
+#allowed_groups = []
