@@ -19,6 +19,9 @@ use sha2::Sha256;
 pub(crate) const MAX_XML: u64 = 8 * 1024 * 1024;
 /// Largest cover image we decode.
 const MAX_IMAGE: u64 = 32 * 1024 * 1024;
+/// Largest cover, in pixels per side and in memory while decoding.
+const MAX_COVER_SIDE: u32 = 16_384;
+const MAX_COVER_ALLOC: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Meta {
@@ -376,7 +379,15 @@ pub fn parse(path: &Path) -> anyhow::Result<Parsed> {
 
 /// Cover (max 600×900) and thumbnail (max 240×360) as JPEG.
 pub fn render_covers(img: &[u8]) -> anyhow::Result<(Vec<u8>, Vec<u8>)> {
-    let decoded = image::load_from_memory(img).context("decoding cover")?;
+    // covers come out of untrusted files: bound what a small, highly compressed image may
+    // expand to while decoding
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(img)).with_guessed_format().context("decoding cover")?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_COVER_SIDE);
+    limits.max_image_height = Some(MAX_COVER_SIDE);
+    limits.max_alloc = Some(MAX_COVER_ALLOC);
+    reader.limits(limits);
+    let decoded = reader.decode().context("decoding cover")?;
     let enc = |w: u32, h: u32| -> anyhow::Result<Vec<u8>> {
         let small = if decoded.width() > w || decoded.height() > h { decoded.thumbnail(w, h) } else { decoded.clone() };
         let rgb = small.to_rgb8();

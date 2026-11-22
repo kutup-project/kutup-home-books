@@ -1,5 +1,7 @@
 //! Serving book files (with Range support) and cover images.
 
+use std::path::{Component, Path, PathBuf};
+
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Request, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -27,12 +29,19 @@ pub fn mime(format: &str) -> &'static str {
     }
 }
 
-/// The original file, byte for byte (KOReader's document hash depends on that).
-pub async fn serve_book(cfg: &Config, book: &Book, req_headers: &HeaderMap) -> Result<Response, ApiError> {
-    if book.path.split('/').any(|s| s == "..") || book.path.starts_with("missing:") {
+/// Where a book's file is: its stored path (relative, written by the scanner) under the library
+/// folder. A row whose path is absolute, climbs out with `..` or marks a missing file has none.
+pub fn library_path(cfg: &Config, stored: &str) -> Result<PathBuf, ApiError> {
+    let rel = Path::new(stored);
+    if stored.is_empty() || stored.starts_with("missing:") || stored.split('/').any(|s| s == ".") || !rel.components().all(|c| matches!(c, Component::Normal(_))) {
         return Err(ApiError::NotFound);
     }
-    let path = cfg.library_dir.join(&book.path);
+    Ok(cfg.library_dir.join(rel))
+}
+
+/// The original file, byte for byte (KOReader's document hash depends on that).
+pub async fn serve_book(cfg: &Config, book: &Book, req_headers: &HeaderMap) -> Result<Response, ApiError> {
+    let path = library_path(cfg, &book.path)?;
     let mut req = Request::builder().uri("/");
     for h in [header::RANGE, header::IF_RANGE, header::IF_MODIFIED_SINCE, header::IF_NONE_MATCH] {
         if let Some(v) = req_headers.get(&h) {
@@ -75,6 +84,15 @@ pub async fn serve_cover(cfg: &Config, book_id: i64, thumb: bool) -> Result<Resp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_paths_inside_the_library() {
+        let cfg = crate::config::parse("allowed_origins = [\"https://x\"]\nlibrary_dir = \"/srv/books\"").unwrap();
+        assert_eq!(library_path(&cfg, "Edebiyat/a b.epub").unwrap(), PathBuf::from("/srv/books/Edebiyat/a b.epub"));
+        for bad in ["", "/etc/passwd", "../x.epub", "a/../../x.epub", "a/./b.epub", "missing:12"] {
+            assert!(library_path(&cfg, bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn encoding() {
