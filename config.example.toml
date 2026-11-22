@@ -1,0 +1,21 @@
+# kutup-home-books configuration (/etc/kutup-home-books/config.toml)
+
+# listen = "0.0.0.0:8097"
+
+# Book folders (EPUB, PDF, CBZ). Scanned every scan_interval_secs; the app writes only to
+# .kutup-home-books/ inside it (daily database copies).
+# library_dir = "/srv/books"
+
+# Database and cover cache. Must be a local disk, not a network share.
+# data_dir = "/var/lib/kutup-home-books"
+
+# Built web UI (web/dist).
+static_dir = "/usr/local/share/kutup-home-books/web"
+
+# Origins allowed to make state-changing web requests (the public URL, no trailing slash).
+allowed_origins = ["https://books.example.com"]
+
+# cookie_secure = true          # false only for plain-http testing
+# session_days = 30
+# scan_interval_secs = 60
+# db_backups_keep = 7           # daily copies in <library_dir>/.kutup-home-books/db-backup (0 = off)
