@@ -19,6 +19,9 @@ export const en = {
     switchLanguage: 'Switch language',
   },
   shell: {
+    apps: 'Apps',
+    switchApp: 'Switch app',
+    accountApp: 'Account',
     thirdPartyLicenses: 'Third-party licences',
     accountMenu: 'Account menu',
     accountSettings: 'Account settings',

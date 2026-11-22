@@ -13,6 +13,7 @@ import type {
   UserRow,
   Facets,
 } from './types'
+import type { AppList } from './ui/components/app-switcher'
 
 export class ApiError extends Error {
   constructor(
@@ -129,6 +130,8 @@ export const api = {
     request<{ id: number }>('POST', '/users', { username, password, is_admin }),
   deleteUser: (id: number) => request<void>('DELETE', `/users/${id}`),
   /** starts linking the signed-in account to a Kutup account; go to the returned address */
+  /** The app switcher's list; empty without a linked Kutup account. */
+  apps: () => request<AppList>('GET', '/apps'),
   startKutupLink: () => request<{ url: string }>('POST', '/me/kutup-link'),
   /** admins: link a user to the Kutup account with this subject (its stable ID at the provider) */
   linkUserKutup: (id: number, subject: string) => request<void>('PUT', `/users/${id}/kutup-link`, { subject }),

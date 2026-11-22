@@ -6,10 +6,12 @@ import { api } from '../api'
 import { fmtAgo } from '../format'
 import type { Library } from '../types'
 import { useTranslation } from 'react-i18next'
+import { AppSwitcher } from '../ui/components/app-switcher'
 import { BrandLockup, KutupLogo } from '../ui/components/brand'
 import { DropdownMenuItem } from '../ui/components/dropdown-menu'
 import { Input } from '../ui/components/input'
 import { UserMenu } from '../ui/components/user-menu'
+import { useAppList } from '../ui/lib/use-app-list'
 
 /**
  * The books app's frame: one top bar and the page. Like Apple Books, Kindle and Kavita the
@@ -30,6 +32,7 @@ export function BooksShell({
   children: ReactNode
 }) {
   const { t } = useTranslation()
+  const apps = useAppList(api.apps)
   return (
     <div className="flex min-h-svh flex-col bg-background">
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur-sm">
@@ -45,15 +48,18 @@ export function BooksShell({
           <div className="mx-auto w-full max-w-xl">
             <HeaderSearch />
           </div>
-          <UserMenu name={user} address={t('brand.app')} settingsHref="/settings" onSignOut={onSignOut}>
-            {admin ? <ScanItem /> : null}
-            <DropdownMenuItem asChild>
-              <Link to="/devices">
-                <Smartphone />
-                {t('nav.devices')}
-              </Link>
-            </DropdownMenuItem>
-          </UserMenu>
+          <div className="flex shrink-0 items-center gap-1">
+            <AppSwitcher list={apps} />
+            <UserMenu name={user} address={t('brand.app')} settingsHref="/settings" onSignOut={onSignOut}>
+              {admin ? <ScanItem /> : null}
+              <DropdownMenuItem asChild>
+                <Link to="/devices">
+                  <Smartphone />
+                  {t('nav.devices')}
+                </Link>
+              </DropdownMenuItem>
+            </UserMenu>
+          </div>
         </div>
       </header>
       <main className="mx-auto w-full min-w-0 max-w-[1600px] flex-1 px-4 py-6 md:px-8">{children}</main>

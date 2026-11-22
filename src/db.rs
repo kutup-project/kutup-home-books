@@ -247,6 +247,11 @@ pub async fn link_oidc(pool: &SqlitePool, user_id: i64, subject: &str) -> sqlx::
     Ok(Ok(()))
 }
 
+/// The provider subject the user is linked to.
+pub async fn user_oidc_subject(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Option<String>> {
+    Ok(sqlx::query_scalar::<_, Option<String>>("SELECT oidc_sub FROM users WHERE id = ?").bind(user_id).fetch_optional(pool).await?.flatten())
+}
+
 /// Removes the link and ends the user's sessions that began with Kutup sign-in; `false` when
 /// the user does not exist or was not linked.
 pub async fn unlink_oidc(pool: &SqlitePool, user_id: i64) -> sqlx::Result<bool> {

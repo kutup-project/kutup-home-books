@@ -19,6 +19,9 @@ export const tr: Messages = {
     switchLanguage: 'Dili değiştir',
   },
   shell: {
+    apps: 'Uygulamalar',
+    switchApp: 'Uygulama değiştir',
+    accountApp: 'Hesap',
     thirdPartyLicenses: 'Üçüncü taraf lisansları',
     accountMenu: 'Hesap menüsü',
     accountSettings: 'Hesap ayarları',

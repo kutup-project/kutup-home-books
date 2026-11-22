@@ -33,6 +33,12 @@ migrated automatically. It runs on Linux; other Unix systems are untested.
 - **Versions of a work** (EPUB and PDF, another edition or translation) are grouped.
 - **App passwords** per device or app for OPDS and KOReader; the sign-in passphrase is only for
   the web UI.
+- **App switcher** (with `[oidc]` and kutup-home-accounts): a menu next to the account menu
+  with every app the signed-in person may open. The server asks kutup-home-accounts with this
+  app's client secret, for users linked to an account that has signed in to this app at least
+  once, however the current session began. A change there shows within a minute, on the next
+  page load. When accounts cannot answer, the last list stays for up to 15 minutes, then the
+  menu is empty; the app itself is unaffected.
 - English and Turkish interface, several users with their own progress, a daily copy of the
   database into the library folder.
 
