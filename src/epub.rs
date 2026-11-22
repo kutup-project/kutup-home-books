@@ -12,12 +12,11 @@ use std::path::Path;
 
 use anyhow::{Context, bail};
 use md5::{Digest as _, Md5};
-use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 use sha2::Sha256;
 
 /// Largest OPF / container / cover-page we parse.
-const MAX_XML: u64 = 8 * 1024 * 1024;
+pub(crate) const MAX_XML: u64 = 8 * 1024 * 1024;
 /// Largest cover image we decode.
 const MAX_IMAGE: u64 = 32 * 1024 * 1024;
 
@@ -97,19 +96,15 @@ impl El {
     }
 }
 
-fn local(qname: &[u8]) -> String {
-    let s = String::from_utf8_lossy(qname);
-    s.rsplit(':').next().unwrap_or_default().to_ascii_lowercase()
+fn local(qname: &str) -> String {
+    qname.rsplit(':').next().unwrap_or_default().to_ascii_lowercase()
 }
 
 fn element(e: &BytesStart, parent: &str) -> El {
     let mut attrs = HashMap::new();
     for a in e.attributes().flatten() {
         let k = local(a.key.as_ref());
-        let v = a
-            .unescape_value()
-            .map(|c| c.into_owned())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&a.value).into_owned());
+        let v = crate::xml::attr_value(&a).unwrap_or_else(|| a.value.to_string());
         attrs.entry(k).or_insert(v);
     }
     El { name: local(e.name().as_ref()), parent: parent.to_string(), attrs, text: String::new() }
@@ -117,7 +112,7 @@ fn element(e: &BytesStart, parent: &str) -> El {
 
 /// Flat list of all elements in document order (no entity expansion, no DTDs).
 fn flatten(xml: &str) -> anyhow::Result<Vec<El>> {
-    let mut r = Reader::from_str(xml);
+    let mut r = crate::xml::reader(xml);
     r.config_mut().trim_text(false);
     let mut out: Vec<El> = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
@@ -135,37 +130,32 @@ fn flatten(xml: &str) -> anyhow::Result<Vec<El>> {
             Event::End(_) => {
                 stack.pop();
             }
-            Event::Text(t) => {
-                if let Some(&i) = stack.last() {
-                    let s = t.unescape().map(|c| c.into_owned()).unwrap_or_default();
-                    out[i].text.push_str(&s);
-                }
-            }
-            Event::CData(t) => {
-                if let Some(&i) = stack.last() {
-                    out[i].text.push_str(&String::from_utf8_lossy(&t));
-                }
-            }
             Event::Eof => break,
-            _ => {}
+            ev => {
+                if let (Some(&i), Some(t)) = (stack.last(), crate::xml::char_data(&ev)) {
+                    out[i].text.push_str(&t);
+                }
+            }
         }
     }
     Ok(out)
 }
 
-fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str, max: u64) -> anyhow::Result<Vec<u8>> {
+/// One archive member, decompressed, refusing more than `max` bytes (whatever the entry's header
+/// claims: the cap is on what is actually read, so a zip bomb costs at most `max`).
+pub(crate) fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str, max: u64) -> anyhow::Result<Vec<u8>> {
     let idx = zip
         .index_for_name(name)
         .or_else(|| {
             let lower = name.to_lowercase();
-            (0..zip.len()).find(|&i| zip.name_for_index(i).is_some_and(|n| n.to_lowercase() == lower))
+            (0..zip.len()).find(|&i| zip.name_for_index(i).and_then(Result::ok).is_some_and(|n| n.to_lowercase() == lower))
         })
         .with_context(|| format!("{name} not in archive"))?;
     let f = zip.by_index(idx)?;
     if f.size() > max {
         bail!("{name} is too large");
     }
-    let mut buf = Vec::with_capacity(f.size() as usize);
+    let mut buf = Vec::new();
     f.take(max + 1).read_to_end(&mut buf)?;
     if buf.len() as u64 > max {
         bail!("{name} is too large");
@@ -173,7 +163,7 @@ fn read_entry<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str, max: u64
     Ok(buf)
 }
 
-fn read_text<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> anyhow::Result<String> {
+pub(crate) fn read_text<R: Read + Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> anyhow::Result<String> {
     let b = read_entry(zip, name, MAX_XML)?;
     let s = String::from_utf8_lossy(&b).into_owned();
     Ok(s.trim_start_matches('\u{feff}').to_string())
@@ -509,6 +499,59 @@ pub mod tests {
         let cover = parsed.cover.expect("cover");
         let (c, t) = render_covers(&cover).unwrap();
         assert!(c.starts_with(&[0xff, 0xd8]) && t.starts_with(&[0xff, 0xd8]));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn references_in_metadata() {
+        let els = flatten(r#"<metadata><title a="x &amp; y">Tom &amp; Jerry &#8212; <![CDATA[1 < 2]]></title><creator>A & B</creator></metadata>"#).unwrap();
+        assert_eq!(els[1].text, "Tom & Jerry \u{2014} 1 < 2");
+        assert_eq!(els[1].attr("a"), Some("x & y"));
+        assert_eq!(els[2].text, "A & B", "a lone ampersand does not lose the text");
+    }
+
+    /// Book files are untrusted: broken or hostile XML must end in an error (or be read), never
+    /// hang or panic.
+    #[test]
+    fn hostile_xml_fails_cleanly() {
+        assert!(flatten("<package><metadata></package>").is_err(), "mismatched end tag");
+        assert!(flatten("<package><metadata attr=></metadata").is_err(), "cut off inside a tag");
+        assert!(flatten("<a>&#xFFFFFFFFFF; &bogus; &;</a>").is_ok(), "bad references are dropped");
+        // 200 000 attributes of the same name on one start tag (the duplicate check used to be quadratic)
+        let many = format!("<package><item {}/></package>", "href='x' ".repeat(200_000));
+        let t = std::time::Instant::now();
+        let els = flatten(&many).unwrap();
+        assert_eq!(els[1].attr("href"), Some("x"));
+        assert!(t.elapsed() < std::time::Duration::from_secs(20), "took {:?}", t.elapsed());
+        // deep nesting: no recursion, so no stack overflow
+        let deep = format!("{}{}", "<a>".repeat(200_000), "</a>".repeat(200_000));
+        assert_eq!(flatten(&deep).unwrap().len(), 200_000);
+    }
+
+    #[test]
+    fn zip_bomb_entries_are_refused() {
+        // 64 MiB of spaces deflate to a few dozen KiB: over the 8 MiB cap for XML members
+        let mut buf = std::io::Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            z.start_file("META-INF/container.xml", deflated).unwrap();
+            let chunk = vec![b' '; 1024 * 1024];
+            for _ in 0..64 {
+                z.write_all(&chunk).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let bytes = buf.into_inner();
+        assert!(bytes.len() < 1024 * 1024);
+        let dir = std::env::temp_dir().join(format!("kutup-books-bomb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("bomb.epub");
+        std::fs::write(&p, &bytes).unwrap();
+        let err = parse(&p).err().expect("refused").to_string();
+        assert!(err.contains("too large"), "{err}");
+        let e = crate::meta_write::tests::edit("T", &["A"]);
+        assert!(crate::epub_write::write(&p, &dir.join("out.epub"), &e).is_err());
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -12,27 +12,20 @@ use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use quick_xml::escape::escape;
 use quick_xml::events::{BytesStart, Event};
-use quick_xml::{Reader, Writer};
+use quick_xml::Writer;
 
+use crate::epub::MAX_XML;
 use crate::meta_write::{MetaEdit, format_index};
+use crate::xml::{attr_value, char_data};
 
 pub fn write(src: &Path, dst: &Path, edit: &MetaEdit) -> anyhow::Result<()> {
     let mut zin = zip::ZipArchive::new(BufReader::new(File::open(src)?)).context("not a zip file")?;
-    let container = {
-        let mut s = String::new();
-        zin.by_name("META-INF/container.xml").context("no META-INF/container.xml")?.read_to_string(&mut s)?;
-        s
-    };
+    let container = String::from_utf8_lossy(&read_exact_entry(&mut zin, "META-INF/container.xml")?).into_owned();
     let opf_path = rootfile(&container).context("no rootfile in container.xml")?;
-    let opf = {
-        let mut f = zin.by_name(&opf_path).with_context(|| format!("{opf_path} missing"))?;
-        let mut b = Vec::new();
-        f.read_to_end(&mut b)?;
-        String::from_utf8(b).context("OPF is not UTF-8")?
-    };
+    let opf = String::from_utf8(read_exact_entry(&mut zin, &opf_path)?).context("OPF is not UTF-8")?;
     let new_opf = rewrite_opf(&opf, edit)?;
 
     let mut zout = zip::ZipWriter::new(BufWriter::new(File::create(dst)?));
@@ -41,7 +34,8 @@ pub fn write(src: &Path, dst: &Path, edit: &MetaEdit) -> anyhow::Result<()> {
     zout.write_all(b"application/epub+zip")?;
     let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     for i in 0..zin.len() {
-        let name = zin.name_for_index(i).unwrap_or_default().to_string();
+        // an entry whose name cannot be decoded is neither of the two we replace: copied raw
+        let name = zin.name_for_index(i).and_then(Result::ok).map(|n| n.into_owned()).unwrap_or_default();
         if name == "mimetype" {
             continue;
         }
@@ -56,24 +50,35 @@ pub fn write(src: &Path, dst: &Path, edit: &MetaEdit) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn local(name: &[u8]) -> String {
-    let s = String::from_utf8_lossy(name);
-    s.rsplit(':').next().unwrap_or_default().to_ascii_lowercase()
+/// The entry called exactly `name` (the rewritten archive keeps every other entry as it is, so
+/// no case-insensitive fallback here), with the same size cap as the reader.
+fn read_exact_entry<R: Read + std::io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> anyhow::Result<Vec<u8>> {
+    let f = zip.by_name(name).with_context(|| format!("{name} missing"))?;
+    let mut buf = Vec::new();
+    f.take(MAX_XML + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > MAX_XML {
+        bail!("{name} is too large");
+    }
+    Ok(buf)
 }
 
-fn prefix(name: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(name).split_once(':').map(|(p, _)| p.to_string())
+fn local(name: &str) -> String {
+    name.rsplit(':').next().unwrap_or_default().to_ascii_lowercase()
+}
+
+fn prefix(name: &str) -> Option<String> {
+    name.split_once(':').map(|(p, _)| p.to_string())
 }
 
 fn attr(e: &BytesStart, key: &str) -> Option<String> {
     e.attributes()
         .flatten()
         .find(|a| local(a.key.as_ref()) == key)
-        .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))
+        .and_then(|a| attr_value(&a))
 }
 
 fn rootfile(container: &str) -> Option<String> {
-    let mut r = Reader::from_str(container);
+    let mut r = crate::xml::reader(container);
     loop {
         match r.read_event().ok()? {
             Event::Start(e) | Event::Empty(e) if local(e.name().as_ref()) == "rootfile" => return attr(&e, "full-path"),
@@ -95,11 +100,11 @@ struct OpfScan {
 
 fn scan_opf(xml: &str, edit: &MetaEdit) -> anyhow::Result<OpfScan> {
     let mut s = OpfScan::default();
-    let mut r = Reader::from_str(xml);
+    let mut r = crate::xml::reader(xml);
     let mut in_meta = false;
     // "#id" refines: id → [(property, text)]
     let mut refines: HashMap<String, Vec<(String, String)>> = HashMap::new();
-    let mut pending: Option<(String, String)> = None; // (id, property) of an open refines meta
+    let mut pending: Option<(String, String, String)> = None; // (id, property, text so far) of an open refines meta
     let mut creators: Vec<(Option<String>, Option<String>)> = Vec::new(); // (id, opf:role)
     let mut collections: Vec<String> = Vec::new(); // ids of belongs-to-collection metas
     loop {
@@ -109,9 +114,9 @@ fn scan_opf(xml: &str, edit: &MetaEdit) -> anyhow::Result<OpfScan> {
                 "metadata" => {
                     in_meta = true;
                     for a in e.attributes().flatten() {
-                        let k = String::from_utf8_lossy(a.key.as_ref()).into_owned();
+                        let k = a.key.as_ref();
                         if let Some(p) = k.strip_prefix("xmlns:") {
-                            match a.unescape_value().map(|v| v.into_owned()).unwrap_or_default().as_str() {
+                            match attr_value(&a).unwrap_or_default().as_str() {
                                 "http://purl.org/dc/elements/1.1/" => s.dc_prefix = Some(p.to_string()),
                                 "http://www.idpf.org/2007/opf" => s.opf_prefix = Some(p.to_string()),
                                 _ => {}
@@ -128,32 +133,33 @@ fn scan_opf(xml: &str, edit: &MetaEdit) -> anyhow::Result<OpfScan> {
                     if s.opf_prefix.is_none() {
                         s.opf_prefix = role_attr.as_ref().and_then(|a| prefix(a.key.as_ref()));
                     }
-                    creators.push((attr(&e, "id"), role_attr.and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()))));
+                    creators.push((attr(&e, "id"), role_attr.and_then(|a| attr_value(&a))));
                 }
                 "date" if in_meta => s.replaced_ids.extend(attr(&e, "id")),
                 "language" if in_meta && edit.language.is_some() => s.replaced_ids.extend(attr(&e, "id")),
                 "meta" if in_meta => {
                     if let (Some(rf), Some(p)) = (attr(&e, "refines"), attr(&e, "property")) {
-                        pending = Some((rf.trim_start_matches('#').to_string(), p));
+                        pending = Some((rf.trim_start_matches('#').to_string(), p, String::new()));
                     } else if attr(&e, "property").as_deref() == Some("belongs-to-collection") {
                         collections.extend(attr(&e, "id"));
                     }
                 }
                 _ => {}
             },
-            Event::Text(t) => {
-                if let Some((id, p)) = pending.take() {
-                    refines.entry(id).or_default().push((p, t.unescape().map(|c| c.trim().to_string()).unwrap_or_default()));
-                }
-            }
             Event::End(e) => {
                 if local(e.name().as_ref()) == "metadata" {
                     in_meta = false;
                 }
-                pending = None;
+                if let Some((id, p, text)) = pending.take() {
+                    refines.entry(id).or_default().push((p, text.trim().to_string()));
+                }
             }
             Event::Eof => break,
-            _ => {}
+            ev => {
+                if let (Some(p), Some(t)) = (pending.as_mut(), char_data(&ev)) {
+                    p.2.push_str(&t);
+                }
+            }
         }
     }
     let refined = |id: &str, prop: &str| -> Vec<String> {
@@ -189,7 +195,7 @@ fn replaced(e: &BytesStart, s: &OpfScan, edit: &MetaEdit) -> bool {
                 .attributes()
                 .flatten()
                 .find(|a| local(a.key.as_ref()) == "role")
-                .and_then(|a| a.unescape_value().ok().map(|v| v.into_owned()));
+                .and_then(|a| attr_value(&a));
             match (attr(e, "id"), role) {
                 (Some(id), _) => s.replaced_ids.contains(&id),
                 (None, Some(r)) => r == "aut",
@@ -212,7 +218,7 @@ fn replaced(e: &BytesStart, s: &OpfScan, edit: &MetaEdit) -> bool {
 pub(crate) fn rewrite_opf(xml: &str, edit: &MetaEdit) -> anyhow::Result<String> {
     let scan = scan_opf(xml, edit)?;
     let dc = scan.dc_prefix.clone().unwrap_or_else(|| "dc".into());
-    let mut r = Reader::from_str(xml);
+    let mut r = crate::xml::reader(xml);
     r.config_mut().trim_text(false);
     let mut w = Writer::new(Vec::new());
     let mut in_meta = false;
@@ -330,7 +336,7 @@ mod tests {
         assert!(after.cover.is_some(), "cover still found");
         assert_eq!(read_entry("OEBPS/Text/ch 1.xhtml"), chapter_before, "other entries byte-identical");
         let mut z = zip::ZipArchive::new(File::open(&p).unwrap()).unwrap();
-        assert_eq!(z.name_for_index(0), Some("mimetype"));
+        assert_eq!(z.name_for_index(0).and_then(Result::ok).as_deref(), Some("mimetype"));
         assert_eq!(z.by_index(0).unwrap().compression(), zip::CompressionMethod::Stored);
         let opf = String::from_utf8(read_entry("OEBPS/content.opf")).unwrap();
         assert!(opf.contains("An Illustrator"), "non-author creators kept: {opf}");

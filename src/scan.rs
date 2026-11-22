@@ -161,11 +161,12 @@ fn first_image_in_zip(path: &Path) -> anyhow::Result<Option<Vec<u8>>> {
     let mut z = zip::ZipArchive::new(std::io::BufReader::new(std::fs::File::open(path)?))?;
     let mut names: Vec<String> = z
         .file_names()
+        .flatten() // a name that cannot be decoded is not a page we can pick
         .filter(|n| {
             let l = n.to_lowercase();
             !l.contains("__macosx") && [".jpg", ".jpeg", ".png", ".webp", ".gif"].iter().any(|x| l.ends_with(x))
         })
-        .map(str::to_string)
+        .map(|n| n.into_owned())
         .collect();
     names.sort();
     let Some(first) = names.first() else { return Ok(None) };

@@ -20,14 +20,14 @@ use lopdf::{Dictionary, IncrementalDocument, Object, Stream, StringFormat};
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{Namespace, ResolveResult};
 use quick_xml::escape::escape;
-use quick_xml::{NsReader, Writer};
+use quick_xml::Writer;
 
 use crate::meta_write::{MetaEdit, format_index};
 
-const DC: &[u8] = b"http://purl.org/dc/elements/1.1/";
-const RDF: &[u8] = b"http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-const CALIBRE: &[u8] = b"http://calibre-ebook.com/xmp-namespace";
-const CALIBRE_SI: &[u8] = b"http://calibre-ebook.com/xmp-namespace-series-index";
+const DC: &str = "http://purl.org/dc/elements/1.1/";
+const RDF: &str = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+const CALIBRE: &str = "http://calibre-ebook.com/xmp-namespace";
+const CALIBRE_SI: &str = "http://calibre-ebook.com/xmp-namespace-series-index";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct PdfMeta {
@@ -93,23 +93,25 @@ fn useful(v: &str) -> bool {
         && ![".doc", ".docx", ".pdf", ".indd", ".dvi", ".tex"].iter().any(|x| l.ends_with(x))
 }
 
-fn is(ns: &ResolveResult, uri: &[u8]) -> bool {
+fn is(ns: &ResolveResult, uri: &str) -> bool {
     matches!(ns, ResolveResult::Bound(Namespace(n)) if *n == uri)
 }
 
 /// The fields we use from an XMP packet.
 pub fn parse_xmp(xml: &str) -> PdfMeta {
     let mut m = PdfMeta::default();
-    let mut r = NsReader::from_str(xml);
+    let mut r = crate::xml::ns_reader(xml);
     // the property we are inside (dc:title…), and whether the current text is its value
     let mut prop: Option<String> = None;
     let mut in_value = false;
     let mut li_default = false;
     let mut title_is_default = false;
+    let mut value = String::new();
     while let Ok((ns, ev)) = r.read_resolved_event() {
         match ev {
             Event::Start(e) => {
-                let local = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                value.clear();
+                let local = e.local_name().as_ref().to_string();
                 if is(&ns, DC) && ["title", "creator", "language", "date"].contains(&local.as_str()) {
                     prop = Some(local);
                 } else if is(&ns, CALIBRE) && local == "series" {
@@ -122,33 +124,31 @@ pub fn parse_xmp(xml: &str) -> PdfMeta {
                     li_default = e
                         .attributes()
                         .flatten()
-                        .any(|a| a.key.as_ref() == b"xml:lang" && a.value.as_ref() == b"x-default");
-                }
-            }
-            Event::Text(t) if in_value => {
-                let v = t.unescape().map(|s| s.trim().to_string()).unwrap_or_default();
-                if v.is_empty() {
-                    continue;
-                }
-                match prop.as_deref() {
-                    Some("title") if m.title.is_none() || (li_default && !title_is_default) => {
-                        m.title = Some(v);
-                        title_is_default = li_default;
-                    }
-                    Some("creator") if !m.authors.contains(&v) => m.authors.push(v),
-                    Some("language") if m.language.is_none() => m.language = Some(v),
-                    Some("date") if m.published.is_none() => m.published = Some(v),
-                    Some("series") if m.series.is_none() => m.series = Some(v),
-                    Some("series_index") => m.series_index = v.parse().ok(),
-                    _ => {}
+                        .any(|a| a.key.as_ref() == "xml:lang" && a.value.as_ref() == "x-default");
                 }
             }
             Event::End(e) => {
+                // the value ends here: text, CDATA and references (`&amp;`) collected since its start
+                let v = std::mem::take(&mut value).trim().to_string();
+                if in_value && !v.is_empty() {
+                    match prop.as_deref() {
+                        Some("title") if m.title.is_none() || (li_default && !title_is_default) => {
+                            m.title = Some(v);
+                            title_is_default = li_default;
+                        }
+                        Some("creator") if !m.authors.contains(&v) => m.authors.push(v),
+                        Some("language") if m.language.is_none() => m.language = Some(v),
+                        Some("date") if m.published.is_none() => m.published = Some(v),
+                        Some("series") if m.series.is_none() => m.series = Some(v),
+                        Some("series_index") => m.series_index = v.parse().ok(),
+                        _ => {}
+                    }
+                }
                 let local = e.local_name();
-                if is(&ns, RDF) && (local.as_ref() == b"li" || local.as_ref() == b"value") {
+                if is(&ns, RDF) && (local.as_ref() == "li" || local.as_ref() == "value") {
                     in_value = false;
-                } else if (is(&ns, DC) && prop.as_deref().is_some_and(|p| p.as_bytes() == local.as_ref()))
-                    || (is(&ns, CALIBRE) && local.as_ref() == b"series")
+                } else if (is(&ns, DC) && prop.as_deref().is_some_and(|p| p == local.as_ref()))
+                    || (is(&ns, CALIBRE) && local.as_ref() == "series")
                 {
                     prop = None;
                     in_value = false;
@@ -158,6 +158,7 @@ pub fn parse_xmp(xml: &str) -> PdfMeta {
                 }
             }
             Event::Eof => break,
+            ev if in_value => value.extend(crate::xml::char_data(&ev)),
             _ => {}
         }
     }
@@ -279,7 +280,7 @@ fn xmp_block(edit: &MetaEdit) -> String {
 /// Declares the prefixes `xmp_block` uses on the element that will hold it.
 fn declare(e: &BytesStart) -> BytesStart<'static> {
     let mut start = e.clone().into_owned();
-    let has = |k: &str| e.attributes().flatten().any(|a| a.key.as_ref() == k.as_bytes());
+    let has = |k: &str| e.attributes().flatten().any(|a| a.key.as_ref() == k);
     for (k, v) in [
         ("xmlns:rdf", RDF),
         ("xmlns:dc", DC),
@@ -287,22 +288,22 @@ fn declare(e: &BytesStart) -> BytesStart<'static> {
         ("xmlns:calibreSI", CALIBRE_SI),
     ] {
         if !has(k) {
-            start.push_attribute((k, std::str::from_utf8(v).unwrap_or_default()));
+            start.push_attribute((k, v));
         }
     }
     start
 }
 
 /// Is this property one `edit` replaces? (namespace-aware, any prefix)
-fn replaced_prop(ns: &ResolveResult, local: &[u8], edit: &MetaEdit) -> bool {
-    (is(ns, DC) && (matches!(local, b"title" | b"creator" | b"date") || (local == b"language" && edit.language.is_some())))
-        || (is(ns, CALIBRE) && local == b"series")
+fn replaced_prop(ns: &ResolveResult, local: &str, edit: &MetaEdit) -> bool {
+    (is(ns, DC) && (matches!(local, "title" | "creator" | "date") || (local == "language" && edit.language.is_some())))
+        || (is(ns, CALIBRE) && local == "series")
 }
 
 /// Replaces our properties in an XMP packet, keeping every other one (xmp:CreateDate, pdf:Producer,
 /// xmpMM ids…). The new values go into the first `rdf:Description`.
 pub fn rewrite_xmp(xml: &str, edit: &MetaEdit) -> anyhow::Result<String> {
-    let mut r = NsReader::from_str(xml);
+    let mut r = crate::xml::ns_reader(xml);
     let mut w = Writer::new(Vec::new());
     let mut skip_depth = 0usize;
     let mut desc_depth: Option<usize> = None; // depth of the rdf:Description we are in
@@ -319,7 +320,7 @@ pub fn rewrite_xmp(xml: &str, edit: &MetaEdit) -> anyhow::Result<String> {
             }
             continue;
         }
-        let is_desc = |e: &BytesStart| is(&ns, RDF) && e.local_name().as_ref() == b"Description";
+        let is_desc = |e: &BytesStart| is(&ns, RDF) && e.local_name().as_ref() == "Description";
         match &ev {
             Event::Start(e) => {
                 // a direct child of rdf:Description is a property
@@ -431,6 +432,26 @@ mod tests {
         assert_eq!(m2.authors.len(), 2);
         assert_eq!((m2.series, m2.published), (None, None));
         assert_eq!(out2.matches("x-default").count(), 1);
+    }
+
+    #[test]
+    fn xmp_values_with_references() {
+        let xmp = OLD_XMP.replace("157732_Print.indd", "Tom &amp; Jerry &#8212; <![CDATA[<2>]]>");
+        assert_eq!(parse_xmp(&xmp).title.as_deref(), Some("Tom & Jerry \u{2014} <2>"));
+    }
+
+    /// XMP comes out of untrusted PDFs: hostile packets end in an error or an empty result.
+    #[test]
+    fn hostile_xmp_fails_cleanly() {
+        // a flood of namespace declarations (unbounded in older quick-xml)
+        let decls: String = (0..50_000).map(|i| format!(" xmlns:p{i}='urn:x:{i}'")).collect();
+        let flood = OLD_XMP.replace("<x:xmpmeta ", &format!("<x:xmpmeta{decls} "));
+        assert_eq!(parse_xmp(&flood), PdfMeta::default());
+        assert!(rewrite_xmp(&flood, &edit("T", &["A"])).is_err());
+        for bad in ["<x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF>", "<a><b></a>", "<a xmlns:rdf=>", "\u{0}<<<>>>", ""] {
+            let _ = parse_xmp(bad);
+            assert!(rewrite_xmp(bad, &edit("T", &["A"])).is_err(), "{bad:?}");
+        }
     }
 
     #[test]

@@ -27,6 +27,7 @@ mod epub_write;
 mod meta_cli;
 mod meta_write;
 mod works;
+mod xml;
 mod pdf_meta;
 mod oidc_client;
 mod opds;
