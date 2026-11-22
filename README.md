@@ -165,8 +165,11 @@ names start with a dot are not scanned.
 With an `[oidc]` section the sign-in page gets a button that signs users in through
 kutup-home-accounts, or any OpenID Connect provider that signs ID tokens with ES256 and offers
 the authorization code flow with PKCE. Register this app there as a confidential client
-(`client_secret_basic`) with the redirect URI `<public_url>/auth/kutup/callback`; it asks for
-the scopes `openid profile email groups`.
+(`client_secret_basic`) with the redirect URI `<public_url>/auth/kutup/callback` and the
+post-logout redirect URI `<public_url>/` (with the trailing slash); it asks for the scopes
+`openid profile email groups`. The sign-in itself is done by
+[kutup-home-oidc-client](https://github.com/kutupbt/kutup-home-oidc-client), a library the
+Kutup Home apps share.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -176,14 +179,23 @@ the scopes `openid profile email groups`.
 | `label` | `Kutup Home` | Text on the sign-in button ("Sign in with …"). |
 | `password_login` | `true` | Keep the username + passphrase form as well. |
 | `auto_create` | `true` | Create a local user at the first sign-in of an account that is not linked yet. |
-| `admin_group` | `admins` | Members of this group at the provider are admins here; set at every sign-in. |
+| `admin_group` | `admins` | Members of this group at the provider are admins here and everyone else is not; set at every sign-in. `""` leaves admin rights as they are set here. |
 | `allowed_groups` | `[]` | If not empty, only members of one of these groups may sign in. |
+| `session_hours` | `24` | Hours after which a session that began with this sign-in ends, however active it is, so that changes at the provider (groups, a disabled account) reach this app. |
 
 A provider account is tied to a local user by the provider's stable subject id, never by its
 username. If a local user with the same username already exists, the sign-in is refused; that
 user links the account once, signed in with the passphrase, under **Settings**, or an admin
-links it with `link-oidc` (the refused sign-in logs the subject id). Admins can remove a link in
-the user list.
+links it by its subject id: in the user list under **Settings**, or with `link-oidc`. The
+subject id is the account's stable ID at the provider (the `sub` claim); a refused sign-in
+writes it to this app's log. Admins remove a link in the same list or with `unlink-oidc`; that
+also ends the user's sessions that began with Kutup sign-in.
+
+Signing out of a session that began with Kutup sign-in also signs out at the provider: the
+browser is sent to the provider's sign-out address with the session's ID token
+(`id_token_hint`) and comes back to `<public_url>/`. That return address must be registered at
+the provider as a post-logout redirect URI; otherwise the browser stays on the provider's page
+after signing out.
 
 ## Command line
 
@@ -199,7 +211,7 @@ library; run them as the service user, for example
 | `apply-metadata MANIFEST.tsv [--dry-run] [--backup DIR] [CONFIG]` | Writes a manifest into the book files. `--dry-run` only shows what would change; `--backup DIR` first copies each file that is about to change to `DIR/<path>` (an existing copy is kept). |
 | `link-versions PATH OTHER_PATH [CONFIG]` | Marks the book at `PATH` as another version of the book at `OTHER_PATH` (paths relative to `library_dir`), for versions the automatic match cannot see, such as a translation with another title. |
 | `link-oidc USERNAME SUBJECT [CONFIG]` | Links a local user to a "Sign in with Kutup" account by its subject id. |
-| `unlink-oidc USERNAME [CONFIG]` | Removes that link. |
+| `unlink-oidc USERNAME [CONFIG]` | Removes that link and ends the user's sessions that began with Kutup sign-in. |
 | `--help` | Prints the usage. |
 
 ### Bulk metadata fixes
@@ -279,6 +291,11 @@ Changes that need attention when coming from the first public commit:
   on the sign-in page and link their account once (see above).
 - Failed passphrase sign-ins are limited per username (10 in 15 minutes) instead of for the
   whole server.
+- A session that began with "Sign in with Kutup" now ends after `session_hours` (24 by
+  default), however active it is. Sessions of users without a passphrase that exist at the
+  upgrade end one day after it.
+- Signing out of such a session also signs out at the provider. Register `<public_url>/` there
+  as a post-logout redirect URI of this app (see above).
 
 ## Security
 

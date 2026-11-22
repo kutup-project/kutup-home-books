@@ -51,8 +51,9 @@ allowed_origins = ["https://books.example.com"]
 #"Bilim" = "Science"
 
 # Optional: "Sign in with Kutup" through kutup-home-accounts or another OpenID Connect provider
-# that signs ID tokens with ES256. Register the redirect URI <public_url>/auth/kutup/callback
-# there. Without this section only the username + passphrase sign-in exists.
+# that signs ID tokens with ES256. Register there the redirect URI
+# <public_url>/auth/kutup/callback and the post-logout redirect URI <public_url>/ (with the
+# trailing slash). Without this section only the username + passphrase sign-in exists.
 #[oidc]
 #issuer = "https://accounts.example.com"
 #client_id = "books"
@@ -63,9 +64,13 @@ allowed_origins = ["https://books.example.com"]
 # Keep the username + passphrase form as well.
 #password_login = true
 # Create a local user at the first sign-in of an account that is not linked yet. false: only
-# accounts linked beforehand (Settings, or `link-oidc`) can sign in.
+# accounts linked beforehand (Settings, the user list, or `link-oidc`) can sign in.
 #auto_create = true
-# Members of this group at the provider are admins here, updated at every sign-in.
+# Members of this group at the provider are admins here and everyone else is not, updated at
+# every sign-in. "" leaves admin rights as they are set here.
 #admin_group = "admins"
 # Only members of at least one of these groups may sign in (empty: everyone).
 #allowed_groups = []
+# Hours after which a session that began with this sign-in ends, however active it is, so that
+# changes at the provider (groups, a disabled account) reach this app.
+#session_hours = 24

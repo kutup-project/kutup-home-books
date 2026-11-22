@@ -124,18 +124,28 @@ There is no drag-to-turn: dragging selects text.
 - Web: HttpOnly, SameSite=Strict session cookie (only the SHA-256 of the token is stored), and
   an Origin check on every state-changing request (`allowed_origins`).
 - Optional "Sign in with Kutup" (`[oidc]`): OpenID Connect authorization code flow with PKCE
-  against kutup-home-accounts or another provider that signs ID tokens with ES256
-  (`oidc_client`). The `state` is kept on the server and in a short-lived HttpOnly,
-  SameSite=Lax cookie, and the callback needs both, so a sign-in can only be completed by the
-  browser that started it. `next` (where to land afterwards) must be a local path.
+  against kutup-home-accounts or another provider that signs ID tokens with ES256. The flow
+  lives in the shared crate `kutup-home-oidc-client` (state, nonce, PKCE, token verification,
+  group rules, refusal codes); this app keeps the routes, the mapping to a local user and the
+  session. The `state` is kept on the server and in a short-lived HttpOnly, SameSite=Lax
+  cookie, and the callback needs both, so a sign-in can only be completed by the browser that
+  started it. `next` (where to land afterwards) must be a local path.
+- A session that began with Kutup sign-in has a fixed end (`sessions.absolute_expires_at`,
+  `[oidc] session_hours`) that using it does not move, and keeps its ID token
+  (`sessions.id_token`). `POST /api/logout` answers `{"redirect": …}`: for such a session the
+  provider's end-session URL with `id_token_hint` and `post_logout_redirect_uri =
+  <public_url>/`, so the provider's session ends too; `null` for a passphrase session.
 - A provider account maps to a local user through its stable subject (`users.oidc_sub`), never
   through its username. First sign-in of an unknown subject: if `auto_create` is on and the
   username is free and valid, a user without a passphrase is created; if a local user already
   has that username the sign-in is refused, because the name alone proves nothing. An existing
   user is linked explicitly: by themselves from a signed-in session (Settings; `POST
-  /api/me/kutup-link` starts a provider round trip that ends in the link), or by an admin
-  (`PUT`/`DELETE /api/users/{id}/kutup-link`, `link-oidc`/`unlink-oidc` on the command line).
-  `admin_group` membership sets the admin flag at every sign-in.
+  /api/me/kutup-link` starts a provider round trip that ends in the link, if the session that
+  asked is still valid at the callback), or by an admin with the account's subject (the user
+  list in Settings: `PUT`/`DELETE /api/users/{id}/kutup-link`; `link-oidc`/`unlink-oidc` on the
+  command line). Removing a link ends the user's sessions that began with Kutup sign-in.
+  `admin_group` membership sets the admin flag at every sign-in (`admin_group = ""` leaves it
+  alone).
 - **App passwords** for devices/apps (KOReader, OPDS readers): generated in the web UI, shown
   once, revocable, `last_used_at` tracked. Stored as SHA-256 (for HTTP Basic) and MD5 (KOSync
   sends md5(password)). The login passphrase is never accepted by OPDS/KOSync.
