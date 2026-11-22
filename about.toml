@@ -1,0 +1,22 @@
+# cargo-about configuration for THIRD-PARTY-LICENSES (see scripts/third-party-licenses.sh).
+# Only what ends up in the released binary: Linux targets, no build or dev dependencies.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-musl",
+    "aarch64-unknown-linux-gnu",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Licences a dependency may have. A new one makes the generation fail until it is reviewed here.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CDLA-Permissive-2.0", # webpki-roots: the Mozilla CA list as data
+]
+# This crate itself (publish = false) is not a third party.
+private = { ignore = true }

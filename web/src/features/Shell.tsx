@@ -57,7 +57,12 @@ export function BooksShell({
         </div>
       </header>
       <main className="mx-auto w-full min-w-0 max-w-[1600px] flex-1 px-4 py-6 md:px-8">{children}</main>
-      <footer className="mx-auto w-full max-w-[1600px] px-4 pb-4 text-xs text-muted-foreground md:px-8">kutup-home-books {version}</footer>
+      <footer className="mx-auto flex w-full max-w-[1600px] flex-wrap gap-x-3 px-4 pb-4 text-xs text-muted-foreground md:px-8">
+        <span>kutup-home-books {version}</span>
+        <a className="underline-offset-2 hover:underline" href="/THIRD-PARTY-LICENSES.txt" target="_blank" rel="noreferrer">
+          {t('shell.thirdPartyLicenses')}
+        </a>
+      </footer>
     </div>
   )
 }

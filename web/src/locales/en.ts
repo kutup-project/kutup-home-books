@@ -19,6 +19,7 @@ export const en = {
     switchLanguage: 'Switch language',
   },
   shell: {
+    thirdPartyLicenses: 'Third-party licences',
     accountMenu: 'Account menu',
     accountSettings: 'Account settings',
     appearance: 'Appearance',
