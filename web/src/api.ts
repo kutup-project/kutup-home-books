@@ -33,6 +33,9 @@ const SERVER_ERRORS: Record<string, string> = {
   'admins only': 'errors.adminsOnly',
   'username is taken': 'errors.usernameTaken',
   'you cannot delete yourself': 'errors.selfDelete',
+  'this user is already linked to a Kutup account': 'errors.kutupAlreadyLinked',
+  'that Kutup account is linked to another user': 'errors.kutupInUse',
+  'the Kutup sign-in service is not reachable': 'login.kutupError_unavailable',
 }
 
 async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
@@ -124,6 +127,9 @@ export const api = {
   createUser: (username: string, password: string, is_admin: boolean) =>
     request<{ id: number }>('POST', '/users', { username, password, is_admin }),
   deleteUser: (id: number) => request<void>('DELETE', `/users/${id}`),
+  /** starts linking the signed-in account to a Kutup account; go to the returned address */
+  startKutupLink: () => request<{ url: string }>('POST', '/me/kutup-link'),
+  unlinkUserKutup: (id: number) => request<void>('DELETE', `/users/${id}/kutup-link`),
 }
 
 export const coverUrl = (id: number, updatedAt: number, thumb = true) =>

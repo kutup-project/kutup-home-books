@@ -14,6 +14,8 @@
 //!       write a (corrected) manifest into the book files — see `meta_cli`
 //!   kutup-home-books link-versions PATH OTHER_PATH [CONFIG]   PATH is another version of OTHER_PATH's book
 //!       (paths relative to library_dir; another title/language than the automatic match — see `works`)
+//!   kutup-home-books link-oidc USERNAME SUBJECT [CONFIG]    link a user to a Kutup account (its `sub`)
+//!   kutup-home-books unlink-oidc USERNAME [CONFIG]          remove that link
 
 mod api;
 mod auth;
@@ -54,7 +56,9 @@ const USAGE: &str = "usage: kutup-home-books [CONFIG]
        kutup-home-books reset-password USERNAME [CONFIG]
        kutup-home-books export-metadata [CONFIG]
        kutup-home-books apply-metadata MANIFEST.tsv [--dry-run] [--backup DIR] [CONFIG]
-       kutup-home-books link-versions PATH OTHER_PATH [CONFIG]";
+       kutup-home-books link-versions PATH OTHER_PATH [CONFIG]
+       kutup-home-books link-oidc USERNAME SUBJECT [CONFIG]
+       kutup-home-books unlink-oidc USERNAME [CONFIG]";
 
 fn config_path(arg: Option<String>) -> PathBuf {
     arg.map(PathBuf::from)
@@ -74,6 +78,14 @@ fn main() -> anyhow::Result<()> {
             let (Some(a), Some(b)) = (args.get(1).cloned(), args.get(2).cloned()) else { bail!("{USAGE}") };
             let path = config_path(args.get(3).cloned());
             rt()?.block_on(link_versions(a, b, path))
+        }
+        Some("link-oidc") => {
+            let (Some(user), Some(sub)) = (args.get(1).cloned(), args.get(2).cloned()) else { bail!("{USAGE}") };
+            rt()?.block_on(oidc_link_command(user, Some(sub), config_path(args.get(3).cloned())))
+        }
+        Some("unlink-oidc") => {
+            let Some(user) = args.get(1).cloned() else { bail!("{USAGE}") };
+            rt()?.block_on(oidc_link_command(user, None, config_path(args.get(2).cloned())))
         }
         Some("export-metadata") => meta_cli::export(&config_path(args.get(1).cloned())),
         Some("apply-metadata") => {
@@ -132,6 +144,31 @@ async fn user_command(create: bool, admin: bool, username: String, password: Str
         db::set_password(&pool, user.id, &hash).await?;
         db::delete_user_sessions(&pool, user.id, None).await?;
         println!("passphrase of {username:?} reset; signed out everywhere");
+    }
+    pool.close().await;
+    Ok(())
+}
+
+/// `link-oidc` / `unlink-oidc`: an admin (whoever may run this as the service user) links a local
+/// user to a Kutup account by its subject, or removes the link.
+async fn oidc_link_command(username: String, sub: Option<String>, config: PathBuf) -> anyhow::Result<()> {
+    let cfg = config::load(&config)?;
+    let pool = db::open(&cfg.db_path()).await?;
+    let id = db::user_id_by_name(&pool, &username).await?.with_context(|| format!("no user {username:?}"))?;
+    match sub.as_deref().map(str::trim) {
+        Some("") => bail!("the subject is empty"),
+        Some(sub) => {
+            if let Err(why) = db::link_oidc(&pool, id, sub).await? {
+                bail!("{}", why.message());
+            }
+            println!("user {username:?} linked to Kutup account {sub:?}");
+        }
+        None => {
+            if !db::unlink_oidc(&pool, id).await? {
+                bail!("user {username:?} is not linked");
+            }
+            println!("user {username:?} is no longer linked to a Kutup account");
+        }
     }
     pool.close().await;
     Ok(())

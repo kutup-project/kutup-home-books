@@ -9,6 +9,8 @@ export interface Me {
   version: string
   opds_url: string
   kosync_url: string
+  /** "Sign in with Kutup", when the server has it: its name, and whether this account is linked */
+  kutup: { label: string; linked: boolean } | null
 }
 
 export interface Book {
@@ -125,6 +127,7 @@ export interface NewAppPassword {
 }
 
 export interface UserRow extends User {
+  kutup_linked: boolean
   disabled: boolean
   created_at: number
   last_login_at: number | null

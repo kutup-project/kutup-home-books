@@ -6,7 +6,7 @@
 //! - Devices and apps (OPDS readers, KOReader) use generated app passwords instead of the passphrase:
 //!   HTTP Basic is checked against the SHA-256, KOSync's `x-auth-key` (md5 of the password) against the MD5.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -26,9 +26,11 @@ use crate::now;
 pub const COOKIE: &str = "kutup_books_session";
 pub const MIN_PASSWORD_CHARS: usize = 12;
 const MAX_PASSWORD_CHARS: usize = 1024;
-/// Failed logins allowed per window before answering 429.
+/// Failed logins allowed per username and window before answering 429.
 const MAX_FAILURES: usize = 10;
 const FAILURE_WINDOW_SECS: i64 = 15 * 60;
+/// Usernames with recent failures kept in memory (they are typed by anyone, so bounded).
+const MAX_TRACKED_USERNAMES: usize = 10_000;
 
 /// Verified against when the username does not exist, so both cases take the same time.
 static DUMMY_HASH: LazyLock<String> =
@@ -119,6 +121,11 @@ pub fn session_cookie(token: &str, max_age_secs: i64, secure: bool) -> String {
     format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age_secs}{secure}")
 }
 
+/// The request's `Cookie` header values (for the sign-in state cookie of `oidc_client`).
+pub fn cookie_headers(headers: &HeaderMap) -> impl Iterator<Item = &str> {
+    headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok())
+}
+
 pub fn read_cookie(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(header::COOKIE)
@@ -146,26 +153,51 @@ pub fn check_origin(
     }
 }
 
-/// Sliding-window counter of failed logins (process-wide).
+/// Sliding-window counter of failed logins, per username: guessing one account's passphrase
+/// locks that username for a while, not everyone's sign-in.
 #[derive(Default)]
 pub struct LoginLimiter {
-    failures: VecDeque<i64>,
+    failures: HashMap<String, VecDeque<i64>>,
 }
 
 impl LoginLimiter {
-    pub fn blocked(&mut self, now: i64) -> bool {
-        while self
-            .failures
-            .front()
-            .is_some_and(|t| *t <= now - FAILURE_WINDOW_SECS)
-        {
-            self.failures.pop_front();
-        }
-        self.failures.len() >= MAX_FAILURES
+    /// Usernames compare case-insensitively (as in the users table); the key is bounded because
+    /// the name is whatever was typed.
+    fn key(username: &str) -> String {
+        username.trim().chars().take(64).collect::<String>().to_ascii_lowercase()
     }
 
-    pub fn fail(&mut self, now: i64) {
-        self.failures.push_back(now);
+    fn expire(q: &mut VecDeque<i64>, now: i64) {
+        while q.front().is_some_and(|t| *t <= now - FAILURE_WINDOW_SECS) {
+            q.pop_front();
+        }
+    }
+
+    pub fn blocked(&mut self, username: &str, now: i64) -> bool {
+        let key = Self::key(username);
+        let Some(q) = self.failures.get_mut(&key) else { return false };
+        Self::expire(q, now);
+        if q.is_empty() {
+            self.failures.remove(&key);
+            return false;
+        }
+        q.len() >= MAX_FAILURES
+    }
+
+    pub fn fail(&mut self, username: &str, now: i64) {
+        let key = Self::key(username);
+        if !self.failures.contains_key(&key) && self.failures.len() >= MAX_TRACKED_USERNAMES {
+            self.failures.retain(|_, q| {
+                Self::expire(q, now);
+                !q.is_empty()
+            });
+            // still full: forget the username whose last failure is the oldest
+            while self.failures.len() >= MAX_TRACKED_USERNAMES {
+                let Some(oldest) = self.failures.iter().min_by_key(|(_, q)| q.back().copied().unwrap_or(0)).map(|(k, _)| k.clone()) else { break };
+                self.failures.remove(&oldest);
+            }
+        }
+        self.failures.entry(key).or_default().push_back(now);
     }
 }
 
@@ -360,10 +392,26 @@ mod tests {
     fn limiter_window() {
         let mut l = LoginLimiter::default();
         for _ in 0..MAX_FAILURES {
-            assert!(!l.blocked(1000));
-            l.fail(1000);
+            assert!(!l.blocked("alice", 1000));
+            l.fail("alice", 1000);
         }
-        assert!(l.blocked(1000));
-        assert!(!l.blocked(1000 + FAILURE_WINDOW_SECS));
+        assert!(l.blocked("alice", 1000));
+        assert!(l.blocked(" ALICE ", 1000), "same account whatever the case");
+        assert!(!l.blocked("bob", 1000), "other usernames are not affected");
+        assert!(!l.blocked("alice", 1000 + FAILURE_WINDOW_SECS));
+        assert!(l.failures.is_empty(), "expired entries are dropped");
+    }
+
+    #[test]
+    fn limiter_is_bounded() {
+        let mut l = LoginLimiter::default();
+        for i in 0..MAX_TRACKED_USERNAMES + 50 {
+            l.fail(&format!("user{i}"), 1000 + i as i64 / 20); // all inside one window
+        }
+        assert_eq!(l.failures.len(), MAX_TRACKED_USERNAMES);
+        assert!(l.failures.contains_key(&format!("user{}", MAX_TRACKED_USERNAMES + 49)), "the newest stay");
+        assert!(!l.failures.contains_key("user0"), "the oldest go");
+        l.fail(&"x".repeat(5000), 1000);
+        assert!(l.failures.keys().all(|k| k.len() <= 64));
     }
 }

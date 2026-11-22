@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Trash2, UserPlus } from 'lucide-react'
+import { KeyRound, Trash2, Unlink, UserPlus } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../App'
@@ -121,6 +121,8 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
           </Card>
         </Section>
 
+        {me.kutup ? <KutupSection label={me.kutup.label} linked={me.kutup.linked} /> : null}
+
         <LibrarySection />
 
         {me.user.is_admin ? <UsersSection selfId={me.user.id} /> : null}
@@ -132,6 +134,45 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
         </Section>
       </PageBody>
     </div>
+  )
+}
+
+/** Linking this account to a Kutup account ("Sign in with Kutup"); the result comes back as `?kutup_link=`. */
+function KutupSection({ label, linked }: { label: string; linked: boolean }) {
+  const { t } = useTranslation()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    const url = new URL(window.location.href)
+    const outcome = url.searchParams.get('kutup_link')
+    if (!outcome) return
+    url.searchParams.delete('kutup_link')
+    window.history.replaceState(null, '', url.pathname + url.search)
+    if (outcome === 'linked') toast.success(t('settings.kutupLink_linked'))
+    else setError(t(`settings.kutupLink_${outcome}`, { defaultValue: t('settings.kutupLink_failed') }))
+  }, [t])
+  const link = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const { url } = await api.startKutupLink()
+      window.location.href = url
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('settings.kutupLink_failed'))
+      setBusy(false)
+    }
+  }
+  return (
+    <Section title={t('settings.kutup', { name: label })} description={t('settings.kutupDescription', { name: label })}>
+      <p className="text-sm">{linked ? t('settings.kutupLinked', { name: label }) : t('settings.kutupNotLinked')}</p>
+      {error ? <Alert variant="error">{error}</Alert> : null}
+      {linked ? null : (
+        <Button variant="outline" onClick={link} disabled={busy}>
+          <KeyRound className="h-4 w-4" aria-hidden />
+          {t('settings.kutupLink', { name: label })}
+        </Button>
+      )}
+    </Section>
   )
 }
 
@@ -205,6 +246,16 @@ function UsersSection({ selfId }: { selfId: number }) {
     }
   }
 
+  const unlink = async (u: UserRow) => {
+    try {
+      await api.unlinkUserKutup(u.id)
+      toast.success(t('settings.kutupUnlinked'))
+      load()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   return (
     <Section title={t('settings.users')} description={t('settings.usersDescription')}>
       <Card>
@@ -214,14 +265,25 @@ function UsersSection({ selfId }: { selfId: number }) {
               <div className="min-w-0 flex-1">
                 <p className="truncate font-medium">
                   {u.username} {u.is_admin ? <Badge className="ml-1">{t('settings.admin')}</Badge> : null}
+                  {u.kutup_linked ? <Badge className="ml-1">{t('settings.kutupBadge')}</Badge> : null}
                 </p>
                 <p className="text-xs text-muted-foreground">{fmtTime(u.last_login_at)}</p>
               </div>
-              {u.id !== selfId ? (
-                <Button variant="ghost" size="icon" aria-label={t('common.delete')} onClick={() => setDeleting(u)}>
-                  <Trash2 className="h-4 w-4" aria-hidden />
-                </Button>
-              ) : null}
+              {/* fixed slots: the buttons stay in their columns whichever of them a row has */}
+              <div className="flex size-9 shrink-0 items-center justify-center">
+                {u.kutup_linked ? (
+                  <Button variant="ghost" size="icon" aria-label={t('settings.kutupUnlink', { name: u.username })} title={t('settings.kutupUnlink', { name: u.username })} onClick={() => unlink(u)}>
+                    <Unlink className="h-4 w-4" aria-hidden />
+                  </Button>
+                ) : null}
+              </div>
+              <div className="flex size-9 shrink-0 items-center justify-center">
+                {u.id !== selfId ? (
+                  <Button variant="ghost" size="icon" aria-label={t('common.delete')} onClick={() => setDeleting(u)}>
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </Button>
+                ) : null}
+              </div>
             </li>
           ))}
         </ul>

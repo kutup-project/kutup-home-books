@@ -36,6 +36,10 @@ export const en = {
     kutupError_denied: 'Your account may not use this app.',
     kutupError_failed: 'Sign-in with Kutup failed. Try again.',
     kutupError_unavailable: 'The Kutup sign-in service is not reachable.',
+    kutupError_username_taken:
+      'An account with your username already exists here and is not linked to your Kutup account. Sign in with its passphrase and link it in Settings, or ask an admin.',
+    kutupError_not_linked: 'No account here is linked to your Kutup account. Ask an admin.',
+    kutupError_username_invalid: 'Your Kutup username cannot be used here. Ask an admin.',
     title: 'Sign in',
     description: 'Your book library.',
     username: 'Username',
@@ -53,6 +57,8 @@ export const en = {
     adminsOnly: 'Only admins can do this.',
     usernameTaken: 'That username is taken.',
     selfDelete: 'You cannot delete yourself.',
+    kutupAlreadyLinked: 'This user is already linked to a Kutup account.',
+    kutupInUse: 'That Kutup account is linked to another user.',
   },
   filters: {
     heading: 'Filters',
@@ -233,6 +239,18 @@ export const en = {
     libraryDescription: 'Books are read from the library folder; changes are picked up every {{secs}} seconds.',
     stats: '{{books}} books · {{authors}} authors · {{series}} series · {{size}}',
     session: 'Session',
+    kutup: '{{name}} account',
+    kutupDescription: 'Link this account to sign in with {{name}} instead of the passphrase.',
+    kutupLinked: 'Linked. You can sign in with {{name}}.',
+    kutupNotLinked: 'Not linked.',
+    kutupLink: 'Link {{name}} account',
+    kutupLink_linked: 'Account linked',
+    kutupLink_in_use: 'That account is already linked to another user here.',
+    kutupLink_denied: 'That account may not use this app.',
+    kutupLink_failed: 'Could not link the account.',
+    kutupBadge: 'Kutup',
+    kutupUnlink: 'Remove the Kutup link of {{name}}',
+    kutupUnlinked: 'Link removed',
   },
 }
 
