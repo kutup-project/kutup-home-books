@@ -19,6 +19,8 @@
 
 mod api;
 mod auth;
+#[cfg(test)]
+mod compat_tests;
 mod config;
 mod db;
 mod epub;

@@ -10,7 +10,7 @@
 
 use sqlx::SqlitePool;
 
-use crate::db::{BOOK_SELECT, Book};
+use crate::db::{Book, book_select};
 
 /// Lower case, accents and punctuation dropped, spaces collapsed ("Venüs'te" = "Venüste").
 fn norm(s: &str) -> String {
@@ -58,8 +58,9 @@ async fn work_of(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<String>> {
 
 /// The other versions of book `id` (as `user_id` sees them: progress included).
 pub async fn versions(pool: &SqlitePool, user_id: i64, id: i64) -> sqlx::Result<Vec<Book>> {
-    sqlx::query_as(&format!(
-        "{BOOK_SELECT} WHERE b.missing = 0 AND b.id != ?2
+    sqlx::query_as(concat!(
+        book_select!(),
+        " WHERE b.missing = 0 AND b.id != ?2
            AND b.id IN (SELECT book_id FROM book_work WHERE work = (SELECT work FROM book_work WHERE book_id = ?2))
          ORDER BY b.language, b.format, b.published, b.id"
     ))

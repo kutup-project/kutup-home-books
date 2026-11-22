@@ -4,7 +4,7 @@ use std::time::Duration;
 use kutup_home_oidc_client::{Identity, LinkRefusal, OidcConfig, SignInRefusal};
 use serde::Serialize;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
-use sqlx::{FromRow, SqlitePool};
+use sqlx::{AssertSqlSafe, FromRow, SqlitePool};
 
 pub async fn open(path: &Path) -> anyhow::Result<SqlitePool> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -324,11 +324,17 @@ pub struct DeviceUser {
 
 /// Looks up an enabled user's app password by its SHA-256 (`by_md5 = false`) or MD5 (KOSync key).
 pub async fn device_user(pool: &SqlitePool, username: &str, digest: &str, by_md5: bool) -> sqlx::Result<Option<DeviceUser>> {
-    let cond = if by_md5 { "(a.token_md5 = ?2 OR a.token_md5_alt = ?2)" } else { "a.token_sha256 = ?2" };
-    sqlx::query_as(&format!(
-        "SELECT u.id AS user_id, a.id AS app_id, a.last_used_at FROM app_passwords a JOIN users u ON u.id = a.user_id
-         WHERE u.username = ?1 AND {cond} AND u.disabled = 0"
-    ))
+    macro_rules! by {
+        ($cond:literal) => {
+            concat!(
+                "SELECT u.id AS user_id, a.id AS app_id, a.last_used_at FROM app_passwords a JOIN users u ON u.id = a.user_id
+         WHERE u.username = ?1 AND ",
+                $cond,
+                " AND u.disabled = 0"
+            )
+        };
+    }
+    sqlx::query_as(if by_md5 { by!("(a.token_md5 = ?2 OR a.token_md5_alt = ?2)") } else { by!("a.token_sha256 = ?2") })
     .bind(username)
     .bind(digest)
     .fetch_optional(pool)
@@ -565,7 +571,9 @@ impl Book {
     }
 }
 
-pub(crate) const BOOK_SELECT: &str = "SELECT b.id, b.uuid, b.slug, b.path, b.format, b.size, b.title, b.language, b.publisher, b.description,
+macro_rules! book_select {
+    () => {
+        "SELECT b.id, b.uuid, b.slug, b.path, b.format, b.size, b.title, b.language, b.publisher, b.description,
     b.published, b.identifier, b.series, b.series_index, b.subjects, b.has_cover, b.spine_count, b.added_at, b.updated_at,
     (SELECT group_concat(name, char(31)) FROM (SELECT a.name FROM book_authors ba JOIN authors a ON a.id = ba.author_id
        WHERE ba.book_id = b.id ORDER BY ba.pos)) AS authors_raw,
@@ -574,7 +582,11 @@ pub(crate) const BOOK_SELECT: &str = "SELECT b.id, b.uuid, b.slug, b.path, b.for
     p.fraction AS fraction, p.updated_at AS read_at,
     (SELECT COUNT(*) FROM book_work v WHERE v.book_id != b.id
        AND v.work = (SELECT w.work FROM book_work w WHERE w.book_id = b.id)) AS version_count
-    FROM books b LEFT JOIN progress p ON p.book_id = b.id AND p.user_id = ?1";
+    FROM books b LEFT JOIN progress p ON p.book_id = b.id AND p.user_id = ?1"
+    };
+}
+pub(crate) use book_select;
+pub(crate) const BOOK_SELECT: &str = book_select!();
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Sort {
@@ -692,9 +704,9 @@ impl Filter {
 
     fn bind<'q, O>(
         &self,
-        q: sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments<'q>>,
+        q: sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments>,
         user_id: i64,
-    ) -> sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments<'q>> {
+    ) -> sqlx::query::QueryAs<'q, sqlx::Sqlite, O, sqlx::sqlite::SqliteArguments> {
         let json = |v: &Vec<String>| serde_json::to_string(v).unwrap_or_else(|_| "[]".into());
         q.bind(user_id)
             .bind(self.like())
@@ -719,9 +731,12 @@ pub async fn list_books(
 ) -> sqlx::Result<(i64, Vec<Book>)> {
     let cond = f.cond();
     let from = "FROM books b LEFT JOIN progress p ON p.book_id = b.id AND p.user_id = ?1";
-    let (total,): (i64,) = f.bind(sqlx::query_as(&format!("SELECT COUNT(*) {from} WHERE {cond}")), user_id).fetch_one(pool).await?;
-    let sql = format!("{BOOK_SELECT} WHERE {cond} ORDER BY {} LIMIT ?11 OFFSET ?12", sort.order());
-    let rows = f.bind(sqlx::query_as(&sql), user_id).bind(limit).bind(offset).fetch_all(pool).await?;
+    // The SQL text varies with the filter and the sort order but is put together from the
+    // constants in this file only (`Filter::cond`, `Sort::order`); every value is bound.
+    let count = AssertSqlSafe(format!("SELECT COUNT(*) {from} WHERE {cond}"));
+    let (total,): (i64,) = f.bind(sqlx::query_as(count), user_id).fetch_one(pool).await?;
+    let sql = AssertSqlSafe(format!("{BOOK_SELECT} WHERE {cond} ORDER BY {} LIMIT ?11 OFFSET ?12", sort.order()));
+    let rows = f.bind(sqlx::query_as(sql), user_id).bind(limit).bind(offset).fetch_all(pool).await?;
     Ok((total, rows))
 }
 
@@ -745,10 +760,12 @@ pub struct Facets {
 
 pub async fn facets(pool: &SqlitePool, user_id: i64, f: &Filter) -> sqlx::Result<Facets> {
     let from = "FROM books b LEFT JOIN progress p ON p.book_id = b.id AND p.user_id = ?1";
+    // `sql` is put together below from the constants in this file only (the expressions named
+    // here and `Filter::cond`); every value is bound.
     async fn run(pool: &SqlitePool, user_id: i64, f: &Filter, sql: String) -> sqlx::Result<Vec<Facet>> {
-        f.bind(sqlx::query_as(&sql), user_id).fetch_all(pool).await
+        f.bind(sqlx::query_as(AssertSqlSafe(sql)), user_id).fetch_all(pool).await
     }
-    let simple = |g: Group, expr: &str| {
+    let simple = |g: Group, expr: &'static str| {
         let f = f.without(g);
         let sql = format!(
             "SELECT {expr} AS value, {expr} AS label, COUNT(*) AS count {from} WHERE {} AND {expr} IS NOT NULL
@@ -803,7 +820,7 @@ pub async fn facets(pool: &SqlitePool, user_id: i64, f: &Filter) -> sqlx::Result
 }
 
 pub async fn get_book(pool: &SqlitePool, user_id: i64, id: i64) -> sqlx::Result<Option<Book>> {
-    sqlx::query_as(&format!("{BOOK_SELECT} WHERE b.id = ?2 AND b.missing = 0"))
+    sqlx::query_as(concat!(book_select!(), " WHERE b.id = ?2 AND b.missing = 0"))
         .bind(user_id)
         .bind(id)
         .fetch_optional(pool)

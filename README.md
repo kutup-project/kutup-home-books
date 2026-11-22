@@ -46,7 +46,7 @@ More detail: [docs/design.md](docs/design.md) (how it works),
 
 To build:
 
-- Rust 1.89 or newer (`rust-version` in `Cargo.toml`; edition 2024) and a C compiler (SQLite is
+- Rust 1.94 or newer (`rust-version` in `Cargo.toml`; edition 2024) and a C compiler (SQLite is
   compiled in). The Docker command below needs neither on the host.
 - Node.js 22 (20.19 or newer works) and pnpm 10 or newer for the web UI.
 
