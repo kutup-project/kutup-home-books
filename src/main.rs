@@ -15,7 +15,7 @@
 //!   kutup-home-books link-versions PATH OTHER_PATH [CONFIG]   PATH is another version of OTHER_PATH's book
 //!       (paths relative to library_dir; another title/language than the automatic match — see `works`)
 //!   kutup-home-books link-oidc USERNAME SUBJECT [CONFIG]    link a user to a Kutup account (its `sub`)
-//!   kutup-home-books unlink-oidc USERNAME [CONFIG]          remove that link
+//!   kutup-home-books unlink-oidc USERNAME [CONFIG]          remove that link; ends the user's Kutup sessions
 
 mod api;
 mod auth;
@@ -31,7 +31,6 @@ mod meta_write;
 mod works;
 mod xml;
 mod pdf_meta;
-mod oidc_client;
 mod opds;
 mod scan;
 mod slugs;
@@ -167,7 +166,7 @@ async fn oidc_link_command(username: String, sub: Option<String>, config: PathBu
             if !db::unlink_oidc(&pool, id).await? {
                 bail!("user {username:?} is not linked");
             }
-            println!("user {username:?} is no longer linked to a Kutup account");
+            println!("user {username:?} is no longer linked to a Kutup account; its Kutup sessions are ended");
         }
     }
     pool.close().await;
@@ -256,7 +255,7 @@ async fn serve(path: PathBuf) -> anyhow::Result<()> {
     });
 
     let oidc = match &cfg.oidc {
-        Some(o) => Some(Arc::new(oidc_client::Oidc::new(o.clone(), &cfg.base_url()).context("[oidc]")?)),
+        Some(o) => Some(Arc::new(kutup_home_oidc_client::Oidc::new(o.clone(), &cfg.base_url()).context("[oidc]")?)),
         None => None,
     };
     let state = api::AppState { cfg: cfg.clone(), pool: pool.clone(), limiter: Arc::default(), scanner, oidc };

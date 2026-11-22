@@ -34,7 +34,7 @@ pub struct Config {
     #[serde(default = "default_backup_keep")]
     pub db_backups_keep: u32,
     /// "Sign in with Kutup" (kutup-home-accounts).
-    pub oidc: Option<crate::oidc_client::OidcConfig>,
+    pub oidc: Option<kutup_home_oidc_client::OidcConfig>,
     /// Names of the categories (the library's top-level folders) per interface language, e.g.
     /// `[category_names.en]` `"Edebiyat" = "Literature"`. A folder without one shows its own name.
     #[serde(default)]
@@ -156,7 +156,7 @@ mod tests {
         let o = full.oidc.expect("[oidc] example");
         assert_eq!((o.issuer.as_str(), o.client_id.as_str()), ("https://accounts.example.com", "books"));
         assert!(o.password_login && o.auto_create && o.allowed_groups.is_empty());
-        assert_eq!((o.label.as_str(), o.admin_group.as_deref()), ("Kutup Home", Some("admins")));
+        assert_eq!((o.label.as_str(), o.admin_group.as_str(), o.session_hours), ("Kutup Home", "admins", 24));
     }
 
     #[test]

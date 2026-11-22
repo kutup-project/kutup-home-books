@@ -121,7 +121,7 @@ pub fn session_cookie(token: &str, max_age_secs: i64, secure: bool) -> String {
     format!("{COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age_secs}{secure}")
 }
 
-/// The request's `Cookie` header values (for the sign-in state cookie of `oidc_client`).
+/// The request's `Cookie` header values (for the state cookie of a Kutup sign-in).
 pub fn cookie_headers(headers: &HeaderMap) -> impl Iterator<Item = &str> {
     headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok())
 }
@@ -201,6 +201,13 @@ impl LoginLimiter {
     }
 }
 
+/// When a session that is used at `now` expires: `session_secs` later, but not after its
+/// fixed end (sessions that began with Kutup sign-in have one).
+pub fn sliding_expiry(now: i64, session_secs: i64, absolute: Option<i64>) -> i64 {
+    let sliding = now + session_secs;
+    absolute.map_or(sliding, |a| a.min(sliding))
+}
+
 /// Extractor: a logged-in, enabled user. Also enforces the Origin check.
 pub struct CurrentUser {
     pub user: SessionUser,
@@ -218,9 +225,10 @@ impl FromRequestParts<AppState> for CurrentUser {
         let user = db::session_user(&st.pool, &token_hash, now)
             .await?
             .ok_or(ApiError::Unauthorized)?;
-        // sliding expiry, written at most once per hour
+        // sliding expiry, written at most once per hour; never past the session's fixed end
         if now - user.last_seen > 3600 {
-            db::touch_session(&st.pool, &token_hash, now, now + st.session_secs()).await?;
+            let until = sliding_expiry(now, st.session_secs(), user.absolute_expires_at);
+            db::touch_session(&st.pool, &token_hash, now, until).await?;
         }
         Ok(CurrentUser { user, token_hash })
     }
@@ -386,6 +394,13 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert(header::AUTHORIZATION, HeaderValue::from_static("Basic YWxpY2U6cGFzczp3b3Jk"));
         assert_eq!(basic_credentials(&h), Some(("alice".into(), "pass:word".into())));
+    }
+
+    #[test]
+    fn fixed_end_caps_the_sliding_expiry() {
+        assert_eq!(sliding_expiry(100, 1000, None), 1100);
+        assert_eq!(sliding_expiry(100, 1000, Some(5000)), 1100);
+        assert_eq!(sliding_expiry(100, 1000, Some(500)), 500);
     }
 
     #[test]
