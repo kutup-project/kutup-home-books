@@ -182,6 +182,7 @@ Kutup Home apps share.
 | `admin_group` | `admins` | Members of this group at the provider are admins here and everyone else is not; set at every sign-in. `""` leaves admin rights as they are set here. |
 | `allowed_groups` | `[]` | If not empty, only members of one of these groups may sign in. |
 | `session_hours` | `24` | Hours after which a session that began with this sign-in ends, however active it is, so that changes at the provider (groups, a disabled account) reach this app. |
+| `ca_file` | none | PEM file with the certificate of the CA that issued the provider's certificate, when that is a private CA (for example a reverse proxy's internal CA). The provider's certificate is checked against the public CAs built into the program; the system's certificate store is not read. Without this key a provider behind a private CA cannot be reached, and the log names the certificate as the reason. |
 
 A provider account is tied to a local user by the provider's stable subject id, never by its
 username. If a local user with the same username already exists, the sign-in is refused; that

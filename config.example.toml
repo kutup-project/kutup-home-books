@@ -74,3 +74,7 @@ allowed_origins = ["https://books.example.com"]
 # Hours after which a session that began with this sign-in ends, however active it is, so that
 # changes at the provider (groups, a disabled account) reach this app.
 #session_hours = 24
+# PEM certificate of the CA that issued the provider's certificate, when that is a private CA
+# (for example a reverse proxy's internal CA). Public CAs are built in; the system's
+# certificate store is not read. Default: none.
+#ca_file = "/etc/kutup-home-books/provider-ca.pem"

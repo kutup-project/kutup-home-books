@@ -15,7 +15,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 deunicode = "1.6.2"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
-kutup-home-oidc-client = { git = "https://github.com/kutupbt/kutup-home-oidc-client", rev = "addd341820d0919a3115303f890f250ad643f555" }
+kutup-home-oidc-client = { git = "https://github.com/kutupbt/kutup-home-oidc-client", rev = "c4f77b7868a7f1aabfcff545557400bff4626569" }
 lopdf = { version = "0.47", default-features = false }
 md-5 = "0.10"
 percent-encoding = "2"
@@ -36,7 +36,7 @@ walkdir = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
-kutup-home-oidc-client = { git = "https://github.com/kutupbt/kutup-home-oidc-client", rev = "addd341820d0919a3115303f890f250ad643f555", features = ["test-util"] }
+kutup-home-oidc-client = { git = "https://github.com/kutupbt/kutup-home-oidc-client", rev = "c4f77b7868a7f1aabfcff545557400bff4626569", features = ["test-util"] }
 url = "2"
 
 [profile.release]

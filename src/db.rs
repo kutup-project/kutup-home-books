@@ -1016,6 +1016,7 @@ mod tests {
             admin_group: "admins".into(),
             allowed_groups: vec![],
             session_hours: 24,
+            ca_file: None,
         }
     }
 
