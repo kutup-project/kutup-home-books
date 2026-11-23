@@ -33,7 +33,7 @@ pub struct Config {
     /// Daily database backups kept in `<library_dir>/.kutup-home-books/db-backup/` (0 = off).
     #[serde(default = "default_backup_keep")]
     pub db_backups_keep: u32,
-    /// "Sign in with Kutup" (kutup-home-accounts).
+    /// "Sign in with Kutup" (kutup-home-account).
     pub oidc: Option<kutup_home_oidc_client::OidcConfig>,
     /// Names of the categories (the library's top-level folders) per interface language, e.g.
     /// `[category_names.en]` `"Edebiyat" = "Literature"`. A folder without one shows its own name.
@@ -154,7 +154,7 @@ mod tests {
         assert_eq!(full.base_url(), minimal.base_url());
         assert_eq!(full.category_names["en"]["Edebiyat"], "Literature");
         let o = full.oidc.expect("[oidc] example");
-        assert_eq!((o.issuer.as_str(), o.client_id.as_str()), ("https://accounts.example.com", "books"));
+        assert_eq!((o.issuer.as_str(), o.client_id.as_str()), ("https://account.example.com", "books"));
         assert!(o.password_login && o.auto_create && o.allowed_groups.is_empty());
         assert_eq!((o.label.as_str(), o.admin_group.as_str(), o.session_hours), ("Kutup Home", "admins", 24));
     }

@@ -124,7 +124,7 @@ There is no drag-to-turn: dragging selects text.
 - Web: HttpOnly, SameSite=Strict session cookie (only the SHA-256 of the token is stored), and
   an Origin check on every state-changing request (`allowed_origins`).
 - Optional "Sign in with Kutup" (`[oidc]`): OpenID Connect authorization code flow with PKCE
-  against kutup-home-accounts or another provider that signs ID tokens with ES256. The flow
+  against kutup-home-account or another provider that signs ID tokens with ES256. The flow
   lives in the shared crate `kutup-home-oidc-client` (state, nonce, PKCE, token verification,
   group rules, refusal codes); this app keeps the routes, the mapping to a local user and the
   session. The `state` is kept on the server and in a short-lived HttpOnly, SameSite=Lax

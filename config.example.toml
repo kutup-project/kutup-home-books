@@ -50,12 +50,12 @@ allowed_origins = ["https://books.example.com"]
 #"Edebiyat" = "Literature"
 #"Bilim" = "Science"
 
-# Optional: "Sign in with Kutup" through kutup-home-accounts or another OpenID Connect provider
+# Optional: "Sign in with Kutup" through kutup-home-account or another OpenID Connect provider
 # that signs ID tokens with ES256. Register there the redirect URI
 # <public_url>/auth/kutup/callback and the post-logout redirect URI <public_url>/ (with the
 # trailing slash). Without this section only the username + passphrase sign-in exists.
 #[oidc]
-#issuer = "https://accounts.example.com"
+#issuer = "https://account.example.com"
 #client_id = "books"
 # File holding the client secret, readable by the service user (e.g. a systemd credential).
 #client_secret_file = "/etc/kutup-home-books/oidc-client-secret"

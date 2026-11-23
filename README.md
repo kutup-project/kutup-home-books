@@ -5,7 +5,7 @@ into a catalogue, lets you read in the browser, serves the library to reader app
 keeps KOReader's reading position in sync. It is part of **Kutup Home**, a set of self-hosted
 apps by the author of [Kutup](https://github.com/kutupbt/kutup); each app is one server binary
 plus a static web UI and can be used on its own. Signing in through
-[kutup-home-accounts](#sign-in-with-kutup-optional) (one account for all the apps) is optional:
+[kutup-home-account](#sign-in-with-kutup-optional) (one account for all the apps) is optional:
 without it the app has its own users and passphrases.
 
 **Status:** 0.1, young software written for a home library. It works for its purpose, but
@@ -33,8 +33,8 @@ migrated automatically. It runs on Linux; other Unix systems are untested.
 - **Versions of a work** (EPUB and PDF, another edition or translation) are grouped.
 - **App passwords** per device or app for OPDS and KOReader; the sign-in passphrase is only for
   the web UI.
-- **App switcher** (with `[oidc]` and kutup-home-accounts): a menu next to the account menu
-  with every app the signed-in person may open. The server asks kutup-home-accounts with this
+- **App switcher** (with `[oidc]` and kutup-home-account): a menu next to the account menu
+  with every app the signed-in person may open. The server asks kutup-home-account with this
   app's client secret, for users linked to an account that has signed in to this app at least
   once, however the current session began. A change there shows within a minute, on the next
   page load. When accounts cannot answer, the last list stays for up to 15 minutes, then the
@@ -169,7 +169,7 @@ names start with a dot are not scanned.
 ### Sign in with Kutup (optional)
 
 With an `[oidc]` section the sign-in page gets a button that signs users in through
-kutup-home-accounts, or any OpenID Connect provider that signs ID tokens with ES256 and offers
+kutup-home-account, or any OpenID Connect provider that signs ID tokens with ES256 and offers
 the authorization code flow with PKCE. Register this app there as a confidential client
 (`client_secret_basic`) with the redirect URI `<public_url>/auth/kutup/callback` and the
 post-logout redirect URI `<public_url>/` (with the trailing slash); it asks for the scopes
