@@ -8,7 +8,7 @@ export const LANGUAGE_STORAGE_KEY = 'kutup-lang'
 
 i18n.on('languageChanged', (lng) => {
   document.documentElement.lang = lng
-  // Also a cookie, as in every Kutup app, so that pages a server writes itself can follow it.
+  // Also a cookie, so that what a server writes itself (pages, exports) can follow the choice.
   document.cookie = `${LANGUAGE_STORAGE_KEY}=${encodeURIComponent(lng)}; Path=/; Max-Age=31536000; SameSite=Lax; Secure`
   document.title = `${i18n.t('brand.name')} ${i18n.t('brand.app')}`
 })
