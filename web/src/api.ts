@@ -19,24 +19,19 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server's stable code (`errors.<code>` in the locale files), when it sent one. */
+    readonly code: string | undefined,
+    /** The server's own English wording. */
+    readonly raw: string = message,
   ) {
     super(message)
   }
 }
 
-// Server messages (English) -> message keys, so they show in the UI language.
-const SERVER_ERRORS: Record<string, string> = {
-  'not logged in': 'errors.notLoggedIn',
-  'wrong passphrase': 'errors.wrongPassphrase',
-  'too many attempts, wait a few minutes': 'errors.tooMany',
-  'not found': 'errors.notFound',
-  'internal error': 'errors.internal',
-  'admins only': 'errors.adminsOnly',
-  'username is taken': 'errors.usernameTaken',
-  'you cannot delete yourself': 'errors.selfDelete',
-  'this user is already linked to a Kutup account': 'kutup.errorAlreadyLinked',
-  'that Kutup account is linked to another user': 'kutup.errorInUse',
-  'the Kutup sign-in service is not reachable': 'kutup.errorUnavailable',
+/** The server's refusal in the reader's language: by code, else its English text. */
+function translate(code: string | undefined, text: string, params: Record<string, unknown> | undefined): string {
+  const key = `errors.${code}`
+  return code && i18n.exists(key) ? i18n.t(key, { ...params, detail: text }) : text
 }
 
 async function request<T>(method: string, path: string, body?: unknown, keepalive = false): Promise<T> {
@@ -48,15 +43,18 @@ async function request<T>(method: string, path: string, body?: unknown, keepaliv
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!res.ok) {
-    let msg = `HTTP ${res.status}`
+    let text = `HTTP ${res.status}`
+    let code: string | undefined
+    let params: Record<string, unknown> | undefined
     try {
-      const data = (await res.json()) as { error?: string }
-      if (data.error) msg = data.error
+      const data = (await res.json()) as { error?: string; code?: string; params?: Record<string, unknown> }
+      if (data.error) text = data.error
+      code = data.code
+      params = data.params
     } catch {
       // not JSON
     }
-    const key = SERVER_ERRORS[msg]
-    throw new ApiError(res.status, key ? i18n.t(key) : msg)
+    throw new ApiError(res.status, translate(code, text, params), code, text)
   }
   if (res.status === 204 || res.status === 202) return undefined as T
   return (await res.json()) as T

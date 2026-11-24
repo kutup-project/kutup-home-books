@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::api::AppState;
 use crate::db::{self, KosyncRow, Progress};
-use crate::error::ApiError;
+use crate::error::ProtocolError;
 use crate::{auth, now};
 
 pub const SERVER_DEVICE: &str = "kutup-home-books";
@@ -101,7 +101,7 @@ struct PutMeta {
     filename: Option<String>,
 }
 
-async fn put_progress(KosyncUser(user): KosyncUser, State(st): State<AppState>, body: Option<Json<PutBody>>) -> Result<Response, ApiError> {
+async fn put_progress(KosyncUser(user): KosyncUser, State(st): State<AppState>, body: Option<Json<PutBody>>) -> Result<Response, ProtocolError> {
     let Some(Json(b)) = body else {
         return Ok(err(StatusCode::FORBIDDEN, 2003, "Invalid request"));
     };
@@ -154,7 +154,7 @@ async fn put_progress(KosyncUser(user): KosyncUser, State(st): State<AppState>, 
     Ok(Json(json!({ "document": document, "timestamp": ts })).into_response())
 }
 
-async fn get_progress(KosyncUser(user): KosyncUser, State(st): State<AppState>, Path(document): Path<String>) -> Result<Response, ApiError> {
+async fn get_progress(KosyncUser(user): KosyncUser, State(st): State<AppState>, Path(document): Path<String>) -> Result<Response, ProtocolError> {
     let document = document.trim().to_ascii_lowercase();
     if !valid_document(&document) {
         return Ok(err(StatusCode::FORBIDDEN, 2007, "Invalid document id"));

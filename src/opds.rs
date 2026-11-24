@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::api::AppState;
 use crate::db::{self, Book, Filter, Sort};
-use crate::error::ApiError;
+use crate::error::{ApiError, ProtocolError};
 use crate::{auth, files, now};
 
 const PAGE: i64 = 50;
@@ -251,7 +251,7 @@ async fn book_feed(
     filter: Filter,
     sort: Sort,
     page: i64,
-) -> Result<Response, ApiError> {
+) -> Result<Response, ProtocolError> {
     let page = page.max(0);
     let (total, rows) = db::list_books(&st.pool, user, &filter, sort, page * PAGE, PAGE).await?;
     let sep = if href.contains('?') { '&' } else { '?' };
@@ -264,20 +264,20 @@ async fn book_feed(
     Ok(f.render())
 }
 
-async fn new_books(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+async fn new_books(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ProtocolError> {
     book_feed(&st, u, "new", "Recently added", "/opds/new", Filter::default(), Sort::Recent, q.page).await
 }
 
-async fn all_books(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+async fn all_books(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ProtocolError> {
     book_feed(&st, u, "books", "All books", "/opds/books", Filter::default(), Sort::Title, q.page).await
 }
 
-async fn reading(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+async fn reading(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ProtocolError> {
     let f = Filter { reading: true, ..Default::default() };
     book_feed(&st, u, "reading", "Continue reading", "/opds/reading", f, Sort::LastRead, q.page).await
 }
 
-async fn authors(OpdsUser(_): OpdsUser, State(st): State<AppState>) -> Result<Response, ApiError> {
+async fn authors(OpdsUser(_): OpdsUser, State(st): State<AppState>) -> Result<Response, ProtocolError> {
     let mut f = Feed::new("authors", "Authors", "/opds/authors", NAV);
     for a in db::list_authors(&st.pool).await? {
         let n = if a.books == 1 { "1 book".to_string() } else { format!("{} books", a.books) };
@@ -291,13 +291,13 @@ async fn author_books(
     State(st): State<AppState>,
     Path(id): Path<i64>,
     Query(q): Query<PageQuery>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, ProtocolError> {
     let name = db::author_name(&st.pool, id).await?.ok_or(ApiError::NotFound)?;
     let f = Filter { author_id: Some(id), ..Default::default() };
     book_feed(&st, u, &format!("author:{id}"), &name, &format!("/opds/authors/{id}"), f, Sort::Author, q.page).await
 }
 
-async fn series(OpdsUser(_): OpdsUser, State(st): State<AppState>) -> Result<Response, ApiError> {
+async fn series(OpdsUser(_): OpdsUser, State(st): State<AppState>) -> Result<Response, ProtocolError> {
     let mut f = Feed::new("series", "Series", "/opds/series", NAV);
     for s in db::list_series(&st.pool).await? {
         let n = if s.books == 1 { "1 book".to_string() } else { format!("{} books", s.books) };
@@ -312,7 +312,7 @@ async fn series_books(
     State(st): State<AppState>,
     Path(name): Path<String>,
     Query(q): Query<PageQuery>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, ProtocolError> {
     let href = format!("/opds/series/{}", files::encode_segment(&name));
     let f = Filter { series: Some(name.clone()), ..Default::default() };
     book_feed(&st, u, &format!("series:{name}"), &name, &href, f, Sort::Series, q.page).await
@@ -328,7 +328,7 @@ async fn osd(OpdsUser(_): OpdsUser) -> Response {
     ([(header::CONTENT_TYPE, "application/opensearchdescription+xml; charset=utf-8")], x).into_response()
 }
 
-async fn search(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ApiError> {
+async fn search(OpdsUser(u): OpdsUser, State(st): State<AppState>, Query(q): Query<PageQuery>) -> Result<Response, ProtocolError> {
     let term = q.q.unwrap_or_default();
     let href = format!("/opds/search?q={}", files::encode_segment(&term));
     let f = Filter { query: Some(term.clone()), ..Default::default() };
@@ -340,17 +340,17 @@ async fn file(
     State(st): State<AppState>,
     Path((id, _)): Path<(i64, String)>,
     headers: HeaderMap,
-) -> Result<Response, ApiError> {
+) -> Result<Response, ProtocolError> {
     let b = db::get_book(&st.pool, u, id).await?.ok_or(ApiError::NotFound)?;
-    files::serve_book(&st.cfg, &b, &headers).await
+    Ok(files::serve_book(&st.cfg, &b, &headers).await?)
 }
 
-async fn cover(OpdsUser(_): OpdsUser, State(st): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
-    files::serve_cover(&st.cfg, id, false).await
+async fn cover(OpdsUser(_): OpdsUser, State(st): State<AppState>, Path(id): Path<i64>) -> Result<Response, ProtocolError> {
+    Ok(files::serve_cover(&st.cfg, id, false).await?)
 }
 
-async fn thumb(OpdsUser(_): OpdsUser, State(st): State<AppState>, Path(id): Path<i64>) -> Result<Response, ApiError> {
-    files::serve_cover(&st.cfg, id, true).await
+async fn thumb(OpdsUser(_): OpdsUser, State(st): State<AppState>, Path(id): Path<i64>) -> Result<Response, ProtocolError> {
+    Ok(files::serve_cover(&st.cfg, id, true).await?)
 }
 
 #[cfg(test)]

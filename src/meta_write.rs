@@ -12,7 +12,7 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, anyhow};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Series {
@@ -31,31 +31,62 @@ pub struct MetaEdit {
     pub published: Option<String>,
 }
 
-impl MetaEdit {
-    pub fn check(&self) -> anyhow::Result<()> {
-        if self.title.trim().is_empty() || self.title.chars().count() > 300 {
-            bail!("title: 1-300 characters");
+pub const MAX_TITLE_CHARS: usize = 300;
+pub const MAX_AUTHORS: usize = 50;
+pub const MAX_NAME_CHARS: usize = 200;
+pub const MAX_SERIES_INDEX: f64 = 100_000.0;
+
+/// Why an edit was refused; the web API turns each into its own error code.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Invalid {
+    Title,
+    Authors,
+    Series,
+    SeriesIndex,
+    Language,
+    Published,
+}
+
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Invalid::Title => write!(f, "title: 1-{MAX_TITLE_CHARS} characters"),
+            Invalid::Authors => write!(f, "authors: up to {MAX_AUTHORS} names of 1-{MAX_NAME_CHARS} characters"),
+            Invalid::Series => write!(f, "series: 1-{MAX_NAME_CHARS} characters"),
+            Invalid::SeriesIndex => write!(f, "series number: 0-{MAX_SERIES_INDEX}"),
+            Invalid::Language => write!(f, "language: a code like tr or en-GB"),
+            Invalid::Published => write!(f, "published: YYYY, YYYY-MM or YYYY-MM-DD"),
         }
-        if self.authors.len() > 50 || self.authors.iter().any(|a| a.trim().is_empty() || a.chars().count() > 200) {
-            bail!("authors: up to 50 names of 1-200 characters");
+    }
+}
+
+impl std::error::Error for Invalid {}
+
+impl MetaEdit {
+    pub fn check(&self) -> Result<(), Invalid> {
+        if self.title.trim().is_empty() || self.title.chars().count() > MAX_TITLE_CHARS {
+            return Err(Invalid::Title);
+        }
+        if self.authors.len() > MAX_AUTHORS || self.authors.iter().any(|a| a.trim().is_empty() || a.chars().count() > MAX_NAME_CHARS) {
+            return Err(Invalid::Authors);
         }
         if let Some(s) = &self.series {
-            if s.name.trim().is_empty() || s.name.chars().count() > 200 {
-                bail!("series: 1-200 characters");
+            if s.name.trim().is_empty() || s.name.chars().count() > MAX_NAME_CHARS {
+                return Err(Invalid::Series);
             }
-            if s.index.is_some_and(|i| !(0.0..=100_000.0).contains(&i)) {
-                bail!("series number: 0-100000");
+            if s.index.is_some_and(|i| !(0.0..=MAX_SERIES_INDEX).contains(&i)) {
+                return Err(Invalid::SeriesIndex);
             }
         }
         if let Some(l) = &self.language
             && (l.is_empty() || l.len() > 35 || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
         {
-            bail!("language: a code like tr or en-GB");
+            return Err(Invalid::Language);
         }
         if let Some(d) = &self.published
             && !valid_date(d)
         {
-            bail!("published: YYYY, YYYY-MM or YYYY-MM-DD");
+            return Err(Invalid::Published);
         }
         Ok(())
     }

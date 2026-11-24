@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { ChevronDown, Filter, X } from 'lucide-react'
 import type { ListParams } from '../api'
 import type { Facet, Facets } from '../types'
+import { languageOf } from '../languages'
 import { Button } from '../ui/components/button'
 import { Checkbox } from '../ui/components/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/components/dialog'
@@ -64,20 +65,20 @@ export function useAuthorFilterHref() {
 /** How a filter value reads: languages by name, formats in capitals, categories in the UI language. */
 function useLabel(categoryNames?: Record<string, Record<string, string>>) {
   const { t, i18n } = useTranslation()
-  const lang = i18n.language.split('-')[0]
+  const ui = languageOf(i18n.resolvedLanguage)
   const names = useMemo(() => {
     try {
-      return new Intl.DisplayNames([i18n.language], { type: 'language' })
+      return new Intl.DisplayNames([ui.intl], { type: 'language' })
     } catch {
       return null
     }
-  }, [i18n.language])
+  }, [ui.intl])
   return (g: GroupKey, f: Pick<Facet, 'value' | 'label'>) => {
     if (g === 'fmt') return f.value.toUpperCase()
     if (g === 'st') return t(`filters.status.${f.value}`)
     if (g === 'lang') return f.value ? (names?.of(f.value) ?? f.value) : t('filters.unknownLanguage')
     if (g === 'shelf' && !f.value) return t('filters.noShelf')
-    if (g === 'shelf') return categoryNames?.[lang]?.[f.value] ?? f.value
+    if (g === 'shelf') return categoryNames?.[ui.code]?.[f.value] ?? f.value
     return f.label
   }
 }

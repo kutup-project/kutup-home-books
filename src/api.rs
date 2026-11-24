@@ -162,6 +162,37 @@ fn redirect_with_cookies(to: &str, cookies: &[String]) -> Response {
     r
 }
 
+/// Limits of the request bodies and queries, also named in the refusals.
+const MAX_FILTER_VALUES: usize = 1000;
+const MAX_APP_PASSWORD_NAME: usize = 60;
+const MAX_SUBJECT: usize = 255;
+
+/// A refused link between a local user and a Kutup account (`NoSuchUser` is a 404 instead).
+fn link_refused(why: LinkRefusal) -> ApiError {
+    let text = why.message();
+    match why {
+        LinkRefusal::AlreadyLinked => ApiError::conflict("link_already_linked", text),
+        LinkRefusal::InUse => ApiError::conflict("link_in_use", text),
+        LinkRefusal::NotAllowed => ApiError::conflict("link_not_allowed", text),
+        LinkRefusal::SessionEnded => ApiError::conflict("link_session_ended", text),
+        LinkRefusal::NoSuchUser => ApiError::NotFound,
+    }
+}
+
+/// A metadata edit the file writers would refuse, with the limit it broke.
+fn metadata_refused(why: crate::meta_write::Invalid) -> ApiError {
+    use crate::meta_write::{Invalid, MAX_AUTHORS, MAX_NAME_CHARS, MAX_SERIES_INDEX, MAX_TITLE_CHARS};
+    let text = why.to_string();
+    match why {
+        Invalid::Title => ApiError::bad("title_invalid", text).param("max", MAX_TITLE_CHARS),
+        Invalid::Authors => ApiError::bad("authors_invalid", text).param("names", MAX_AUTHORS).param("max", MAX_NAME_CHARS),
+        Invalid::Series => ApiError::bad("series_invalid", text).param("max", MAX_NAME_CHARS),
+        Invalid::SeriesIndex => ApiError::bad("series_index_invalid", text).param("max", MAX_SERIES_INDEX),
+        Invalid::Language => ApiError::bad("language_invalid", text),
+        Invalid::Published => ApiError::bad("published_invalid", text),
+    }
+}
+
 /// "Sign in with Kutup": off to the account app.
 async fn kutup_login(State(st): State<AppState>, Query(q): Query<NextQuery>) -> Response {
     let Some(o) = &st.oidc else { return ApiError::NotFound.into_response() };
@@ -185,12 +216,12 @@ const LINK_DONE: &str = "/settings";
 async fn kutup_link_start(u: CurrentUser, State(st): State<AppState>) -> ApiResult<Response> {
     let Some(o) = &st.oidc else { return Err(ApiError::NotFound) };
     if db::user_oidc_linked(&st.pool, u.user.id).await? {
-        return Err(ApiError::Conflict(LinkRefusal::AlreadyLinked.message()));
+        return Err(link_refused(LinkRefusal::AlreadyLinked));
     }
     let link = Link { user_id: u.user.id, session: u.token_hash };
     let s = o.start(LINK_DONE, None, Some(link)).await.map_err(|e| {
         tracing::warn!("Kutup sign-in unavailable: {e}");
-        ApiError::Unavailable("the Kutup sign-in service is not reachable")
+        ApiError::unavailable("kutup_unreachable", "the Kutup sign-in service is not reachable")
     })?;
     let cookie = oidc_client::state_cookie(&s.state, st.cfg.cookie_secure);
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "url": s.url }))).into_response())
@@ -269,7 +300,7 @@ async fn kutup_callback(State(st): State<AppState>, headers: HeaderMap, Query(q)
 async fn login(State(st): State<AppState>, headers: HeaderMap, Json(b): Json<LoginBody>) -> ApiResult<Response> {
     auth::check_origin(&Method::POST, &headers, &st.cfg.allowed_origins)?;
     if st.oidc.as_ref().is_some_and(|o| !o.config().password_login) {
-        return Err(ApiError::Forbidden("sign in with Kutup"));
+        return Err(ApiError::forbidden("password_login_off", "sign in with Kutup"));
     }
     let now = now();
     if st.limiter.lock().unwrap().blocked(&b.username, now) {
@@ -366,7 +397,7 @@ struct ListQuery {
 impl ListQuery {
     fn parse(pairs: Vec<(String, String)>) -> ApiResult<Self> {
         let mut q = ListQuery::default();
-        let bad = |k: &str| ApiError::BadRequest(format!("bad value for {k}"));
+        let bad = |k: &str| ApiError::bad("bad_value", format!("bad value for {k}")).param("name", k);
         for (k, v) in pairs {
             let v = v.trim().to_string();
             match k.as_str() {
@@ -387,9 +418,9 @@ impl ListQuery {
             }
         }
         if q.filter.authors.len() + q.filter.series_in.len() + q.filter.formats.len() + q.filter.languages.len() + q.filter.shelves.len() + q.filter.statuses.len()
-            > 1000
+            > MAX_FILTER_VALUES
         {
-            return Err(ApiError::BadRequest("too many filter values".into()));
+            return Err(ApiError::bad("too_many_filter_values", "too many filter values").param("max", MAX_FILTER_VALUES));
         }
         q.offset = q.offset.max(0);
         Ok(q)
@@ -442,7 +473,7 @@ async fn link_version(a: AdminUser, State(st): State<AppState>, Path(id): Path<i
     find_book(&st, a.0.user.id, id).await?;
     find_book(&st, a.0.user.id, b.book_id).await?;
     if id == b.book_id {
-        return Err(ApiError::BadRequest("a book can't be a version of itself".into()));
+        return Err(ApiError::bad("version_of_itself", "a book can't be a version of itself"));
     }
     crate::works::link(&st.pool, id, b.book_id).await?;
     tracing::info!(book = id, with = b.book_id, user = %a.0.user.username, "versions linked");
@@ -493,10 +524,10 @@ async fn put_progress(
 ) -> ApiResult<StatusCode> {
     find_book(&st, u.user.id, id).await?;
     if !b.fraction.is_finite() || !(0.0..=1.0).contains(&b.fraction) {
-        return Err(ApiError::BadRequest("fraction must be 0..1".into()));
+        return Err(ApiError::bad("fraction_out_of_range", "fraction must be 0..1"));
     }
     if b.cfi.as_ref().is_some_and(|c| c.len() > 4096) || b.device.as_ref().is_some_and(|d| d.len() > 100) {
-        return Err(ApiError::BadRequest("value too long".into()));
+        return Err(ApiError::bad("value_too_long", "value too long"));
     }
     let p = db::Progress {
         cfi: b.cfi,
@@ -550,7 +581,8 @@ struct MetadataBody {
 async fn put_metadata(a: AdminUser, State(st): State<AppState>, Path(id): Path<i64>, Json(b): Json<MetadataBody>) -> ApiResult<Json<Value>> {
     let book = find_book(&st, a.0.user.id, id).await?;
     if !crate::meta_write::supported(&book.format) {
-        return Err(ApiError::BadRequest(format!("metadata can't be written into {} files", book.format)));
+        return Err(ApiError::bad("metadata_format_unsupported", format!("metadata can't be written into {} files", book.format))
+            .param("format", book.format.clone()));
     }
     let edit = crate::meta_write::MetaEdit {
         title: b.title.trim().to_string(),
@@ -563,13 +595,13 @@ async fn put_metadata(a: AdminUser, State(st): State<AppState>, Path(id): Path<i
         language: b.language.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()),
         published: b.published.map(|x| x.trim().to_string()).filter(|x| !x.is_empty()),
     };
-    edit.check().map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    edit.check().map_err(metadata_refused)?;
     let path = files::library_path(&st.cfg, &book.path)?;
     let format = book.format.clone();
     tokio::task::spawn_blocking(move || crate::meta_write::write(&path, &format, &edit))
         .await
         .map_err(|e| ApiError::Internal(e.into()))?
-        .map_err(|e| ApiError::BadRequest(format!("could not write the file: {e:#}")))?;
+        .map_err(|e| ApiError::bad("file_write_failed", format!("could not write the file: {e:#}")).param("reason", format!("{e:#}")))?;
     crate::scan::rescan_book(&st.cfg, &st.pool, id, &book.path).await?;
     tracing::info!(book = id, path = %book.path, user = %a.0.user.username, "metadata written into the file");
     let fresh = find_book(&st, a.0.user.id, id).await?;
@@ -594,8 +626,9 @@ struct AppPasswordBody {
 
 async fn create_app_password(u: CurrentUser, State(st): State<AppState>, Json(b): Json<AppPasswordBody>) -> ApiResult<Json<Value>> {
     let name = b.name.trim();
-    if name.is_empty() || name.chars().count() > 60 {
-        return Err(ApiError::BadRequest("name: 1-60 characters".into()));
+    if name.is_empty() || name.chars().count() > MAX_APP_PASSWORD_NAME {
+        return Err(ApiError::bad("app_password_name_invalid", format!("name: 1-{MAX_APP_PASSWORD_NAME} characters"))
+            .param("max", MAX_APP_PASSWORD_NAME));
     }
     let password = auth::new_app_password();
     let id = db::create_app_password(
@@ -641,13 +674,13 @@ async fn create_user(_a: AdminUser, State(st): State<AppState>, Json(b): Json<Ne
     let hash = auth::hash_password_async(b.password).await?;
     let id = db::create_user(&st.pool, &username, &hash, b.is_admin, now())
         .await?
-        .ok_or(ApiError::Conflict("username is taken"))?;
+        .ok_or(ApiError::conflict("username_taken", "username is taken"))?;
     Ok(Json(json!({ "id": id })))
 }
 
 async fn delete_user(a: AdminUser, State(st): State<AppState>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
     if a.0.user.id == id {
-        return Err(ApiError::BadRequest("you cannot delete yourself".into()));
+        return Err(ApiError::bad("cannot_delete_self", "you cannot delete yourself"));
     }
     if db::delete_user(&st.pool, id).await? {
         Ok(StatusCode::NO_CONTENT)
@@ -668,8 +701,8 @@ async fn admin_link_user(a: AdminUser, State(st): State<AppState>, Path(id): Pat
         return Err(ApiError::NotFound);
     }
     let subject = b.subject.trim();
-    if subject.is_empty() || subject.len() > 255 || subject.chars().any(char::is_control) {
-        return Err(ApiError::BadRequest("subject: 1-255 characters".into()));
+    if subject.is_empty() || subject.len() > MAX_SUBJECT || subject.chars().any(char::is_control) {
+        return Err(ApiError::bad("subject_invalid", format!("subject: 1-{MAX_SUBJECT} characters")).param("max", MAX_SUBJECT));
     }
     match db::link_oidc(&st.pool, id, subject).await? {
         Ok(()) => {
@@ -677,7 +710,7 @@ async fn admin_link_user(a: AdminUser, State(st): State<AppState>, Path(id): Pat
             Ok(StatusCode::NO_CONTENT)
         }
         Err(LinkRefusal::NoSuchUser) => Err(ApiError::NotFound),
-        Err(why) => Err(ApiError::Conflict(why.message())),
+        Err(why) => Err(link_refused(why)),
     }
 }
 
@@ -938,7 +971,7 @@ mod tests {
         db::link_oidc(&app.st.pool, uid, "sub-1").await.unwrap().unwrap();
         let r = post(Some(session), Some(ORIGIN)).await.unwrap();
         assert_eq!(r.status(), StatusCode::CONFLICT);
-        assert_eq!(json_body(r).await["error"], "this user is already linked to a Kutup account");
+        assert_eq!(json_body(r).await["code"], "link_already_linked");
     }
 
     #[tokio::test]
@@ -1004,15 +1037,15 @@ mod tests {
         for bad in ["", "  ", "a\nb", &"x".repeat(256)] {
             let r = put(alice, bad, &admin).await;
             assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{bad:?}");
-            assert_eq!(json_body(r).await["error"], "subject: 1-255 characters");
+            assert_eq!(json_body(r).await, json!({ "error": "subject: 1-255 characters", "code": "subject_invalid", "params": { "max": 255 } }));
         }
         assert_eq!(put(999, "sub-alice", &admin).await.status(), StatusCode::NOT_FOUND);
         assert_eq!(put(alice, " sub-alice ", &admin).await.status(), StatusCode::NO_CONTENT);
         assert_eq!(put(alice, "sub-alice", &admin).await.status(), StatusCode::NO_CONTENT, "the same link again");
         let r = put(alice, "sub-other", &admin).await;
-        assert_eq!((r.status(), json_body(r).await["error"].clone()), (StatusCode::CONFLICT, json!("this user is already linked to a Kutup account")));
+        assert_eq!((r.status(), json_body(r).await["code"].clone()), (StatusCode::CONFLICT, json!("link_already_linked")));
         let r = put(bob, "sub-alice", &admin).await;
-        assert_eq!((r.status(), json_body(r).await["error"].clone()), (StatusCode::CONFLICT, json!("that Kutup account is linked to another user")));
+        assert_eq!((r.status(), json_body(r).await["code"].clone()), (StatusCode::CONFLICT, json!("link_in_use")));
         let users = json_body(app.get("/api/users", Some(&admin)).await).await;
         let linked: Vec<_> = users.as_array().unwrap().iter().filter(|u| u["kutup_linked"] == true).map(|u| u["username"].clone()).collect();
         assert_eq!(linked, [json!("alice")]);

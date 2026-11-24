@@ -304,6 +304,25 @@ Changes that need attention when coming from the first public commit:
 - Signing out of such a session also signs out at the provider. Register `<public_url>/` there
   as a post-logout redirect URI of this app (see above).
 
+## Languages
+
+The web interface ships English and Turkish and follows the browser until someone picks a
+language in the language menu (the choice is kept per browser, in local storage and in the
+`kutup-lang` cookie). These are the languages of the interface; a book's own language is
+metadata and is not limited to them. Adding a language:
+
+1. `web/src/locales/<code>.ts`: a copy of `en.ts` translated, typed `Messages`; the compiler
+   lists every text that is missing.
+2. One line in `web/src/languages.ts` (code, name in the language itself, Intl locale).
+3. Optionally `[category_names.<code>]` in the configuration for the folder names.
+
+The server writes no pages for people itself (the OPDS feeds and KOSync answers are for reader
+apps and stay in English). Refusals from the web API carry a stable `code` next to the English
+`error` text (`{"error": "...", "code": "password_too_short", "params": {"min": 12}}`); the
+interface shows `errors.<code>` from the locale files and falls back to the English text.
+`cargo test` fails when the server can send a code that `en.ts` has no text for. The OPDS and
+KOSync routes keep their own error bodies.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
