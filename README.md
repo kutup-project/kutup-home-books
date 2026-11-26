@@ -1,4 +1,19 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/books-dark.jpg" />
+  <img src="docs/screenshots/books.jpg" alt="Kutup Home Books: the library" width="900" />
+</picture>
+
 # kutup-home-books
+
+**Your EPUB, PDF and comic library in the browser, with a reader, OPDS for reader apps and KOReader sync.**
+
+![Rust](https://img.shields.io/badge/Rust-1.94-000000?logo=rust) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react) ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript) ![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?logo=sqlite) ![License](https://img.shields.io/badge/License-AGPL--3.0--only-green)
+
+</div>
+
+---
 
 A self-hosted book library with a web reader. It scans plain folders of EPUB, PDF and CBZ files
 into a catalogue, lets you read in the browser, serves the library to reader apps over OPDS and
@@ -8,9 +23,9 @@ plus a static web UI and can be used on its own. Signing in through
 [kutup-home-account](#sign-in-with-kutup-optional) (one account for all the apps) is optional:
 without it the app has its own users and passphrases.
 
-**Status:** 0.1, young software written for a home library. It works for its purpose, but
-expect rough edges, and config keys or the API may change between versions. The database is
-migrated automatically. It runs on Linux; other Unix systems are untested.
+> **Status:** 0.1, young software written for a home library. It works for its purpose, but
+> expect rough edges, and config keys or the API may change between versions. The database is
+> migrated automatically. It runs on Linux; other Unix systems are untested.
 
 ## What it does
 
@@ -62,7 +77,7 @@ To run:
   of the service. They read PDF metadata and render the first page as the cover. Without them
   the server still runs: PDFs get their title from the file name, have no cover, and their
   metadata cannot be edited.
-- A reverse proxy that terminates TLS (Caddy, nginx, …). The session cookie is `Secure` by
+- The [koru](https://github.com/koru-project/koru) reverse proxy, which terminates TLS. The session cookie is `Secure` by
   default, so the web UI needs https.
 
 ## Build
@@ -128,9 +143,14 @@ Notes on the steps:
 - **`data_dir` other than the default** needs a matching `ReadWritePaths=` entry too (or a
   changed `StateDirectory=`), and it must be on a local disk: SQLite does not work reliably on a
   network share.
-- Put the service behind your TLS reverse proxy, forwarding to the `listen` address (default
-  port 8097), and set `allowed_origins` to the public URL, for example
-  `["https://books.example.com"]`.
+- Put the service behind koru, forwarding to the `listen` address (default port 8097), and set
+  `allowed_origins` to the public URL, for example `["https://books.example.com"]`:
+
+  ```toml
+  [[site]]
+  hosts = ["books.example.com"]
+  upstreams = ["http://127.0.0.1:8097"]
+  ```
 - In the web UI, **Devices & apps** creates app passwords and shows the OPDS and KOReader
   addresses.
 
@@ -331,7 +351,10 @@ See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
 
 **AGPL-3.0-only** — Copyright (c) 2026 Alperen Albayrak. See [LICENSE](LICENSE).
 
-The Kutup name and logo are not granted by the AGPL; see [TRADEMARK.md](https://github.com/kutupbt/kutup/blob/main/TRADEMARK.md) in the main repository.
+The Kutup names and the three-diamond mark are not granted by the AGPL; see [TRADEMARK.md](TRADEMARK.md).
+
+The book covers in the screenshots (`docs/screenshots/`) come from public-domain editions by
+[Standard Ebooks](https://standardebooks.org), which releases its cover designs under CC0.
 
 Third-party code: [foliate-js](https://github.com/johnfactotum/foliate-js) (MIT) is vendored
 unmodified in `web/public/foliate-js` and keeps its own `LICENSE` file there; it bundles zip.js

@@ -7,8 +7,8 @@ interfaces are in [protocols.md](protocols.md).
 
 ## Deployment
 
-- One process listening on `listen` (default `:8097`), meant to sit behind a TLS reverse proxy
-  such as Caddy or nginx; the public URL goes in `allowed_origins`.
+- One process listening on `listen` (default `:8097`), meant to sit behind the TLS reverse proxy
+  (koru); the public URL goes in `allowed_origins`.
 - Books: `library_dir` (default `/srv/books`) — plain folders, which may also be exported as a
   network share so files can be dropped in from other machines. The scanner only reads it. The
   app writes to it in two cases: a metadata edit by an admin rewrites that book's file, and the
