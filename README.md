@@ -18,7 +18,7 @@
 A self-hosted book library with a web reader. It scans plain folders of EPUB, PDF and CBZ files
 into a catalogue, lets you read in the browser, serves the library to reader apps over OPDS and
 keeps KOReader's reading position in sync. It is part of **Kutup Home**, a set of self-hosted
-apps by the author of [Kutup](https://github.com/kutupbt/kutup); each app is one server binary
+apps by the author of [Kutup](https://github.com/kutup-project/kutup); each app is one server binary
 plus a static web UI and can be used on its own. Signing in through
 [kutup-home-account](#sign-in-with-kutup-optional) (one account for all the apps) is optional:
 without it the app has its own users and passphrases.
@@ -194,7 +194,7 @@ the authorization code flow with PKCE. Register this app there as a confidential
 (`client_secret_basic`) with the redirect URI `<public_url>/auth/kutup/callback` and the
 post-logout redirect URI `<public_url>/` (with the trailing slash); it asks for the scopes
 `openid profile email groups`. The sign-in itself is done by
-[kutup-home-oidc-client](https://github.com/kutupbt/kutup-home-oidc-client), a library the
+[kutup-home-oidc-client](https://github.com/kutup-project/kutup-home-oidc-client), a library the
 Kutup Home apps share.
 
 | Key | Default | Meaning |
