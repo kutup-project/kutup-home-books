@@ -1,0 +1,29 @@
+# kutup-home-books with Docker Compose. Next to this file, a config.toml made from
+# config.example.toml (also in the image: /usr/share/doc/kutup-home-books/): its paths and
+# listen address already fit the image; set allowed_origins.
+#
+# The library (/srv/books below; change the left side to your folder) must be readable and
+# writable by the container's user, 65532: it writes the daily database copies into
+# .kutup-home-books/ there and rewrites a book file when an admin edits its details. Either
+#   chown -R 65532:65532 /srv/books
+# or keep the owner, make the folder group-writable for its group and add that group here
+# (group_add: ["<GID>"]). Then:
+#   docker compose up -d
+#   docker compose exec books kutup-home-books create-user alice --admin
+# Put koru (https://github.com/koru-project/koru) in front for HTTPS.
+services:
+  books:
+    image: ghcr.io/kutup-project/kutup-home-books:0.1.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8097:8097"
+    volumes:
+      - ./config.toml:/etc/kutup-home-books/config.toml:ro
+      - /srv/books:/srv/books
+      - data:/var/lib/kutup-home-books
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  data:

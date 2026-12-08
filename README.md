@@ -82,6 +82,10 @@ To run:
 
 ## Build
 
+`scripts/build-dist.sh . dist` builds both parts in Docker (static, musl) and collects
+everything an installation needs in `dist/`; the release workflow and `install.sh` use it.
+Step by step:
+
 ```sh
 # web UI -> web/dist
 pnpm -C web install --frozen-lockfile
@@ -100,8 +104,43 @@ docker run --rm -u $(id -u):$(id -g) -e CARGO_HOME=/cargo -v $HOME/.cargo/regist
 
 ## Install
 
-As root, on the server. The example keeps the books in `/srv/books` and the database in
-`/var/lib/kutup-home-books` (the defaults).
+On Linux with systemd (x86-64 or ARM64), as root. The latest release, a static binary and the
+web UI, checked against its SHA-256:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kutup-project/kutup-home-books/main/install.sh | sudo sh
+```
+
+Or from a clone, which builds the checked-out commit in Docker (nothing else is needed):
+
+```sh
+git clone https://github.com/kutup-project/kutup-home-books
+cd kutup-home-books
+sudo ./install.sh                 # sudo ./install.sh --release   installs the latest release instead
+```
+
+A first install puts the files in place, installs poppler-utils with `apt-get` (on other
+systems install it yourself), creates the system user `kutup-home-books` and, if it does not
+exist yet, the library folder `/srv/books`, and enables the service without starting it. Then:
+
+```sh
+"${EDITOR:-vi}" /etc/kutup-home-books/config.toml     # at least allowed_origins
+systemctl start kutup-home-books
+sudo -u kutup-home-books kutup-home-books create-user alice --admin   # asks for a passphrase
+```
+
+If the books are somewhere else, set `library_dir` in the config and `ReadWritePaths=` in
+`/etc/systemd/system/kutup-home-books.service` (see the notes below); the service user must be
+able to read and write the folder, and the installer says so when it cannot.
+
+Running the installer again upgrades: it stops the service (requests in progress finish
+first), backs up the database to `/var/backups/kutup-home-books/`, replaces the program and
+the web UI, and starts the service again. It never overwrites `config.toml` or the unit file;
+the shipped versions are kept in `/usr/local/share/kutup-home-books/` for comparison. A
+specific release: `... | sudo sh -s -- --release v0.1.0`.
+
+By hand, with the binary from the [build](#build) step. The example keeps the books in
+`/srv/books` and the database in `/var/lib/kutup-home-books` (the defaults).
 
 ```sh
 # 1. program and web UI
@@ -157,6 +196,32 @@ Notes on the steps:
 Logs go to the journal (`journalctl -u kutup-home-books`); `RUST_LOG` in the unit sets the level.
 
 **Health check:** `GET /healthz` answers `200` with the text `ok` and needs no sign-in.
+
+### Docker
+
+Images for linux/amd64 and linux/arm64 are published with each release:
+`ghcr.io/kutup-project/kutup-home-books:<version>` (and `:latest`). They are based on Debian
+slim with poppler-utils (for the PDFs) and run unprivileged, as user and group 65532. The
+configuration is mounted at `/etc/kutup-home-books/config.toml`, the library at `/srv/books`,
+and the database and cover caches live in the volume `/var/lib/kutup-home-books`. The paths
+and the listen address in `config.example.toml` already fit the image.
+
+The library must be readable and writable by 65532, as for the service user above: either
+`chown -R 65532:65532` it, or keep its owner, make it group-writable and give the container
+that group (`group_add` in the compose file). With
+[`deploy/compose/compose.yaml`](deploy/compose/compose.yaml):
+
+```sh
+mkdir kutup-home-books && cd kutup-home-books
+curl -fsSLO https://raw.githubusercontent.com/kutup-project/kutup-home-books/main/deploy/compose/compose.yaml
+curl -fsSL -o config.toml https://raw.githubusercontent.com/kutup-project/kutup-home-books/main/config.example.toml
+"${EDITOR:-vi}" config.toml        # allowed_origins
+"${EDITOR:-vi}" compose.yaml       # the library folder, if it is not /srv/books
+docker compose up -d
+docker compose exec books kutup-home-books create-user alice --admin
+```
+
+`docker build -t kutup-home-books .` builds the same image from source.
 
 ## Configuration
 
@@ -240,6 +305,7 @@ library; run them as the service user, for example
 | `link-oidc USERNAME SUBJECT [CONFIG]` | Links a local user to a "Sign in with Kutup" account by its subject id. |
 | `unlink-oidc USERNAME [CONFIG]` | Removes that link and ends the user's sessions that began with Kutup sign-in. |
 | `--help` | Prints the usage. |
+| `--version` | Prints the version. |
 
 ### Bulk metadata fixes
 
@@ -299,7 +365,8 @@ files the scanner reads again; to make it read every file once, stop the service
 
 ## Upgrading
 
-Build the new version, replace the binary and the web folder, restart the service:
+Run `install.sh` again (see [Install](#install)). By hand: build the new version, replace the
+binary and the web folder, restart the service:
 
 ```sh
 install -m 755 target-musl/release/kutup-home-books /usr/local/bin/

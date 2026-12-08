@@ -16,6 +16,7 @@
 //!       (paths relative to library_dir; another title/language than the automatic match — see `works`)
 //!   kutup-home-books link-oidc USERNAME SUBJECT [CONFIG]    link a user to a Kutup account (its `sub`)
 //!   kutup-home-books unlink-oidc USERNAME [CONFIG]          remove that link; ends the user's Kutup sessions
+//!   kutup-home-books --help | --version
 
 mod api;
 mod auth;
@@ -59,7 +60,8 @@ const USAGE: &str = "usage: kutup-home-books [CONFIG]
        kutup-home-books apply-metadata MANIFEST.tsv [--dry-run] [--backup DIR] [CONFIG]
        kutup-home-books link-versions PATH OTHER_PATH [CONFIG]
        kutup-home-books link-oidc USERNAME SUBJECT [CONFIG]
-       kutup-home-books unlink-oidc USERNAME [CONFIG]";
+       kutup-home-books unlink-oidc USERNAME [CONFIG]
+       kutup-home-books --help | --version";
 
 fn config_path(arg: Option<String>) -> PathBuf {
     arg.map(PathBuf::from)
@@ -73,6 +75,10 @@ fn main() -> anyhow::Result<()> {
     match args.first().map(String::as_str) {
         Some("-h" | "--help") => {
             println!("{USAGE}");
+            Ok(())
+        }
+        Some("-V" | "--version") => {
+            println!("kutup-home-books {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Some("link-versions") => {
